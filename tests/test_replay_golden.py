@@ -1,4 +1,5 @@
 from collections import Counter
+from datetime import datetime, timezone
 
 from notifications.replay import FileReplaySource, run_replay
 from tests.conftest import FakeNotifier
@@ -66,17 +67,20 @@ def test_golden_replay(tmp_path):
     assert store.unsent_notifications() == []
 
 
-def test_restart_matches_uninterrupted_run(tmp_path):        # Review Focus #3
+def test_restart_matches_uninterrupted_run(tmp_path):
     full = _replay(str(tmp_path / "a.db"), FakeNotifier([]))
     first, second = [], []
-    _replay(str(tmp_path / "b.db"), FakeNotifier(first), stop_after=45)   # mid-run: alarms open, not resolved
+    partial = _replay(str(tmp_path / "b.db"), FakeNotifier(first), stop_after=45)   # mid-run
+    # precondition: the stop leaves state in flight, a pending deadline and an alarm open across it
+    assert partial.due_deadlines(datetime(2100, 1, 1, tzinfo=timezone.utc), inclusive=True)
+    opened_first = {n.alarm_id for n, _ in first if n.kind == "opened"}
     resumed = _replay(str(tmp_path / "b.db"), FakeNotifier(second))
 
     def strip(s):
         return sorted((n.notification_id, n.kind, n.condition_at, n.emitted_at)
                       for n in s.list_notifications(limit=1000))
     assert strip(resumed) == strip(full)
-    assert first and second  # the stop really split the run
+    assert opened_first & {n.alarm_id for n, _ in second if n.kind == "resolved"}
     delivered = Counter(n.notification_id for n, _ in first + second)
     assert set(delivered) == {n.notification_id for n in resumed.list_notifications(limit=1000)}
     assert all(c == 1 for c in delivered.values())

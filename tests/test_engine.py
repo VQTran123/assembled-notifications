@@ -47,7 +47,7 @@ def test_resolves_with_clearing_values(engine):
 
 
 @pytest.mark.parametrize("order", ["snapshot_first", "other_first"])
-def test_event_at_reminder_time_resolves_without_reminder_either_order(engine, order):  # Review Focus #1
+def test_event_at_reminder_time_resolves_without_reminder_either_order(engine, order):
     add_rule(engine, "r", "queue_sla", queues=["billing"])
     engine.handle_event(snapshot(ts("09:30:00"), "billing", 18, 130, 120), 1)
     evs = [snapshot(ts("09:45:00"), "billing", 1, 10, 120), state_change(ts("09:45:00"), "a_1", "available")]

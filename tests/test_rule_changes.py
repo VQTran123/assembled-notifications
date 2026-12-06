@@ -5,7 +5,7 @@ from notifications.rules import RuleValidationError
 from tests.conftest import add_rule, kinds, snapshot, state_change, ts
 
 
-def test_create_rule_mid_call_sets_deadline(engine):          # Review Focus #2
+def test_create_rule_mid_call_sets_deadline(engine):
     engine.handle_event(state_change(ts("09:10:00"), "a_11", "on_call"), 1)
     engine.handle_event(state_change(ts("09:40:00"), "a_07", "available"), 2)
     add_rule(engine, "r", "agent_state_duration", agents=["a_11"], params={"state": "on_call", "min_minutes": 45})
@@ -13,7 +13,7 @@ def test_create_rule_mid_call_sets_deadline(engine):          # Review Focus #2
     assert kinds(n) == [("r", "a_11", "opened", ts("09:55:00"))]
 
 
-def test_create_rule_for_unseen_agent_is_noop(engine):        # Review Focus #5
+def test_create_rule_for_unseen_agent_is_noop(engine):
     engine.handle_event(state_change(ts("09:10:00"), "a_11", "on_call"), 1)
     assert add_rule(engine, "r", "agent_adherence", agents=["a_31"], params={"min_minutes": 10}) == []
 
