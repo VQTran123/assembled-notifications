@@ -43,3 +43,19 @@ def org():
             "team_sam": Group(lead_id="lead_sam", agent_ids=["a_99"]),
         },
     )
+
+
+def make_alarm(rule_id, entity_id, condition_hhmmss, **overrides):
+    from datetime import timedelta
+
+    from notifications.alarms import Alarm, alarm_id_for
+    from notifications.entity import DEFAULT_CUSTOMER, EntityKey
+
+    condition_at = ts(condition_hhmmss)
+    fields = dict(
+        alarm_id=alarm_id_for(rule_id, entity_id, condition_at), rule_id=rule_id, owner_id="lead_maria",
+        key=EntityKey(DEFAULT_CUSTOMER, entity_id), status="open", condition_at=condition_at,
+        opened_at=condition_at, last_notified_at=condition_at,
+        next_reminder_at=condition_at + timedelta(minutes=15))
+    fields.update(overrides)
+    return Alarm(**fields)

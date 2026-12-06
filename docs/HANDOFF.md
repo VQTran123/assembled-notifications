@@ -73,3 +73,16 @@ When you finish a task, append a section **at the end** using this shape. Do not
 **Gotchas for later tasks:** `validate_rule` does not check `owner_id` otherwise; `resolve_scope` / `params_model` assume an already-validated rule (unknown template/group raises `KeyError`).
 **Test helpers added (where):** `tests/conftest.py`: `org` fixture (queues billing/tier_2/vip; `team_maria`/`lead_maria` with 8 agents, `team_sam`/`lead_sam` with `a_99`).
 **Fix round 1:** the four params models in `templates/*.py` now use `extra="forbid"`, so unknown/misspelled param keys raise `ValidationError` (surfaced as `RuleValidationError(field="params")` naming the key).
+
+## Task 5 — Alarm records and SQLite store
+**Built:** `notifications.alarms` (`Alarm`, `Notification` dataclasses, id helpers) and `notifications.store.SqliteStateStore` (schema per spec §12, one `isolation_level=None` connection).
+**Public interfaces (exact names/signatures others use):**
+- `Alarm`, `Notification`, `alarm_id_for(rule_id, entity_id, condition_at)`, `notification_id_for(alarm_id, kind, seq)`.
+- `SqliteStateStore(path)`: `transaction()`, `mark_processed`, `get_entity/put_entity/list_entities(kind)`, `put_rule/get_rule/list_rules(owner_id=None, enabled_only=False)/delete_rule`, `get_open_alarm/put_alarm/open_alarms_for_rule/list_alarms(owner_id=None, status=None)/due_reminders(now, inclusive)`, `set_deadline/clear_deadline/clear_deadlines_for_rule/due_deadlines(now, inclusive)`, `add_notification/count_notifications/unsent_notifications/mark_sent/list_notifications(owner_id=None, limit=200)`, `get_position/set_position`.
+**Decisions / deviations from the plan:**
+- `rules` table stores the whole `Rule` as `rule_json` plus indexed `owner_id`/`enabled` (not the spec's split columns); controller ruling.
+- Datetimes inside JSON dict fields (entity `fields`, `last_ts_by_type`, `observed`, `last_observed`) are encoded as `{"__dt__": iso}` and decoded back to aware datetimes. Column datetimes are `isoformat()` strings.
+- Outbox `payload_json` holds `rule_id, entity_id, title, observed, observed_at, reason`.
+- `transaction()` nests via a depth counter; writes outside it autocommit. `put_alarm` is an `ON CONFLICT(alarm_id)` upsert, so a second open alarm for the same rule/entity raises `sqlite3.IntegrityError`.
+**Gotchas for later tasks:** `due_reminders`/`due_deadlines` compare ISO strings, so all datetimes must be UTC (`+00:00`). `list_alarms` orders by `opened_at, alarm_id`. A dict containing a literal single key `__dt__` would be misdecoded (not a real case).
+**Test helpers added (where):** `tests/conftest.py`: `make_alarm(rule_id, entity_id, condition_hhmmss, **overrides)`.
