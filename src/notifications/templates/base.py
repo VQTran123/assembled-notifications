@@ -32,3 +32,20 @@ class Template(Protocol):
     def evaluate(self, params: BaseModel, entity: EntityState, now: datetime) -> Evaluation: ...
 
     def describe(self, params: BaseModel, entity_id: str) -> str: ...
+
+    def summarize(self, params: BaseModel, observed: dict[str, Any]) -> str:
+        """One plain-English line about `observed` (an evaluation's values); "" if empty."""
+        ...
+
+    def at_open(self, observed: dict[str, Any]) -> str | None:
+        """Short headline value for "was <value> at open" on reminders; None if not meaningful."""
+        ...
+
+
+def clock(t: datetime) -> str:
+    """HH:MM, or HH:MM:SS when the seconds are not zero."""
+    return t.strftime("%H:%M:%S" if t.second else "%H:%M")
+
+
+def number(x: float) -> str:
+    return f"{x:g}"

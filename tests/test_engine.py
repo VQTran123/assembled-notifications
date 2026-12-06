@@ -30,6 +30,8 @@ def test_reminder_every_15_min_with_observed_age(engine):
     n = engine.handle_event(state_change(ts("09:46:00"), "a_1", "available"), 3)
     assert kinds(n) == [("r", "billing", "reminder", ts("09:45:00"))]
     assert n[0].observed_at == ts("09:40:00") and n[0].observed["longest_wait_sec"] == 240
+    assert n[0].detail == ("oldest wait 240s vs SLA 120s (opens ≥ 120s, clears < 108s)"
+                           " (as of 09:40:00, 5m ago); was 130s at open")
     [alarm] = engine.store.list_alarms(status="open")
     assert alarm.last_notified_at == ts("09:45:00") and alarm.next_reminder_at == ts("10:00:00")
 
@@ -221,3 +223,18 @@ def test_upsert_rejects_rule_that_skipped_validation(engine):
     with pytest.raises(RuleValidationError):
         engine.upsert_rule(engine.store.get_rule("r").model_copy(update={"remind_every_min": 1}))
     assert engine.store.get_rule("r").remind_every_min == 15
+
+
+def test_detail_opened_and_resolved_texts(engine):
+    add_rule(engine, "q", "queue_backlog", queues=["billing"], params={"max_waiting": 20})
+    add_rule(engine, "s", "agent_state_duration", agents=["a_11"], params={"state": "on_call", "min_minutes": 45})
+    [o] = engine.handle_event(snapshot(ts("09:36:00"), "billing", 22, 10, 120), 1)
+    assert o.detail == "22 waiting (opens > 20, clears ≤ 15) (as of 09:36:00, 0m ago)"
+    engine.handle_event(state_change(ts("09:40:00"), "a_11", "on_call"), 2)
+    out = engine.handle_event(state_change(ts("10:26:00"), "a_05", "on_call"), 3)
+    [a] = [n for n in out if n.rule_id == "s"]
+    assert a.detail == "on_call since 09:40"  # agent templates: no data-age suffix
+    [r] = engine.handle_event(state_change(ts("10:30:00"), "a_11", "available"), 4)
+    assert r.kind == "resolved" and r.detail == "now available"
+    [alarm] = [x for x in engine.store.list_alarms() if x.rule_id == "q"]
+    assert alarm.opened_observed["tickets_waiting"] == 22

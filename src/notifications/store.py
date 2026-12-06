@@ -21,7 +21,7 @@ CREATE TABLE IF NOT EXISTS alarms (
     customer_id TEXT NOT NULL, entity_id TEXT NOT NULL, status TEXT NOT NULL,
     condition_at TEXT NOT NULL, opened_at TEXT NOT NULL, last_notified_at TEXT NOT NULL,
     next_reminder_at TEXT, resolved_at TEXT, resolve_reason TEXT,
-    last_observed_json TEXT NOT NULL, last_observed_at TEXT);
+    last_observed_json TEXT NOT NULL, last_observed_at TEXT, opened_observed_json TEXT NOT NULL);
 CREATE UNIQUE INDEX IF NOT EXISTS alarms_one_open
     ON alarms (rule_id, customer_id, entity_id) WHERE status = 'open';
 CREATE INDEX IF NOT EXISTS alarms_next_reminder ON alarms (next_reminder_at);
@@ -181,18 +181,20 @@ class SqliteStateStore:
         self._conn.execute(
             "INSERT INTO alarms (alarm_id, rule_id, owner_id, customer_id, entity_id, status, condition_at,"
             " opened_at, last_notified_at, next_reminder_at, resolved_at, resolve_reason,"
-            " last_observed_json, last_observed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            " last_observed_json, last_observed_at, opened_observed_json)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
             " ON CONFLICT(alarm_id) DO UPDATE SET rule_id = excluded.rule_id, owner_id = excluded.owner_id,"
             " customer_id = excluded.customer_id, entity_id = excluded.entity_id, status = excluded.status,"
             " condition_at = excluded.condition_at, opened_at = excluded.opened_at,"
             " last_notified_at = excluded.last_notified_at, next_reminder_at = excluded.next_reminder_at,"
             " resolved_at = excluded.resolved_at, resolve_reason = excluded.resolve_reason,"
             " last_observed_json = excluded.last_observed_json,"
-            " last_observed_at = excluded.last_observed_at",
+            " last_observed_at = excluded.last_observed_at,"
+            " opened_observed_json = excluded.opened_observed_json",
             (alarm.alarm_id, alarm.rule_id, alarm.owner_id, alarm.key.customer_id, alarm.key.entity_id,
              alarm.status, _iso(alarm.condition_at), _iso(alarm.opened_at), _iso(alarm.last_notified_at),
              _iso(alarm.next_reminder_at), _iso(alarm.resolved_at), alarm.resolve_reason,
-             _dumps(alarm.last_observed), _iso(alarm.last_observed_at)))
+             _dumps(alarm.last_observed), _iso(alarm.last_observed_at), _dumps(alarm.opened_observed)))
 
     def count_alarms(self, rule_id: str, key: EntityKey) -> int:
         return self._conn.execute(
@@ -231,7 +233,8 @@ class SqliteStateStore:
             condition_at=_dt(row["condition_at"]), opened_at=_dt(row["opened_at"]),
             last_notified_at=_dt(row["last_notified_at"]), next_reminder_at=_dt(row["next_reminder_at"]),
             resolved_at=_dt(row["resolved_at"]), resolve_reason=row["resolve_reason"],
-            last_observed=_loads(row["last_observed_json"]), last_observed_at=_dt(row["last_observed_at"]))
+            last_observed=_loads(row["last_observed_json"]), last_observed_at=_dt(row["last_observed_at"]),
+            opened_observed=_loads(row["opened_observed_json"]))
 
     # deadlines
     def set_deadline(self, rule_id: str, key: EntityKey, due_at: datetime) -> None:
@@ -256,7 +259,7 @@ class SqliteStateStore:
 
     # outbox
     def add_notification(self, n: Notification) -> None:
-        payload = {"rule_id": n.rule_id, "entity_id": n.entity_id, "title": n.title,
+        payload = {"rule_id": n.rule_id, "entity_id": n.entity_id, "title": n.title, "detail": n.detail,
                    "observed": n.observed, "observed_at": n.observed_at, "reason": n.reason}
         self._conn.execute(
             "INSERT INTO outbox (notification_id, alarm_id, owner_id, kind, payload_json, condition_at,"
@@ -291,6 +294,7 @@ class SqliteStateStore:
         return Notification(
             notification_id=row["notification_id"], alarm_id=row["alarm_id"], owner_id=row["owner_id"],
             rule_id=p["rule_id"], entity_id=p["entity_id"], kind=row["kind"], title=p["title"],
+            detail=p["detail"],
             observed=p["observed"], observed_at=p["observed_at"], condition_at=_dt(row["condition_at"]),
             emitted_at=_dt(row["emitted_at"]), reason=p["reason"], sent_at=_dt(row["sent_at"]))
 

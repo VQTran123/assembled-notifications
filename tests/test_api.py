@@ -92,3 +92,16 @@ def test_patch_empty_scope_rejected(client, scope):
     assert r.status_code == 422
     assert client.get("/rules/r_team_long_call").json()["scope"]["group"] == "team_maria"
     assert client.get("/alarms", params={"status": "open", "owner_id": "lead_maria"}).json()
+
+
+def test_notifications_carry_detail_and_observed(client):
+    body = client.get("/notifications").json()
+    reminder = next(n for n in body if n["kind"] == "reminder" and n["rule_id"] == "r_billing_at_risk"
+                    and n["condition_at"].startswith("2026-05-26T10:15"))
+    assert reminder["detail"].startswith("oldest wait 90s vs SLA 120s (opens ≥ 96s, clears < 84s)")
+    assert reminder["detail"].endswith("; was 130s at open") and reminder["observed"]["longest_wait_sec"] == 90
+
+
+def test_index_page_shows_plain_detail(client):
+    text = client.get("/").text
+    assert "<td>on_call since 09:25</td>" in text and "longest_wait_sec" not in text

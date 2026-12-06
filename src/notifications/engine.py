@@ -223,7 +223,7 @@ class Engine:
             rule_id=rule.rule_id, owner_id=rule.owner_id, key=entity.key, status="open",
             condition_at=condition_at, opened_at=now, last_notified_at=condition_at,
             next_reminder_at=_next_slot(condition_at, remind, now, inclusive=True),
-            last_observed=ev.observed, last_observed_at=ev.observed_at)
+            last_observed=ev.observed, last_observed_at=ev.observed_at, opened_observed=ev.observed)
         self.store.put_alarm(alarm)
         self._emit(rule, alarm, "opened", condition_at, ev.observed, ev.observed_at, now)
 
@@ -243,11 +243,26 @@ class Engine:
               reason: str | None = None) -> None:
         seq = self.store.count_notifications(alarm.alarm_id)
         entity_id = alarm.key.entity_id
+        template, params = self._templates[rule.template], params_model(rule)
         notification = Notification(
             notification_id=notification_id_for(alarm.alarm_id, kind, seq), alarm_id=alarm.alarm_id,
             owner_id=alarm.owner_id, rule_id=rule.rule_id, entity_id=entity_id, kind=kind,
-            title=self._templates[rule.template].describe(params_model(rule), entity_id),
+            title=template.describe(params, entity_id),
+            detail=self._detail(template, params, kind, alarm, observed, observed_at, condition_at),
             observed=observed, observed_at=observed_at, condition_at=condition_at, emitted_at=now,
             reason=reason)
         self.store.add_notification(notification)
         self._emitted.append(notification)
+
+    @staticmethod
+    def _detail(template: Template, params: Any, kind: str, alarm: Alarm, observed: dict[str, Any],
+                observed_at: datetime | None, condition_at: datetime) -> str:
+        """Template summary; data age for snapshot-based (queue) templates only, since agent values
+        are start times that stay current; reminders add the value the alarm opened with."""
+        detail = template.summarize(params, observed)
+        if detail and template.entity_kind == "queue" and observed_at is not None:
+            age = int((condition_at - observed_at).total_seconds() // 60)
+            detail += f" (as of {observed_at.strftime('%H:%M:%S')}, {age}m ago)"
+        if kind == "reminder" and (was := template.at_open(alarm.opened_observed)):
+            detail += f"; was {was} at open"
+        return detail

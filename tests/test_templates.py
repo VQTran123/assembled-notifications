@@ -125,3 +125,59 @@ def test_params_models_forbid_unknown_keys():
     from notifications.templates import QueueSlaParams
     with pytest.raises(ValidationError):
         QueueSlaParams(thresold_pct=50)
+
+
+def _observed(name, params, entity, now):
+    return REGISTRY[name].evaluate(params, entity, ts(now)).observed
+
+
+def test_summarize_queue_sla():
+    p = QueueSlaParams(threshold_pct=80)
+    obs = _observed("queue_sla", p, queue(90, 120, at="10:15:00"), "10:15:00")
+    assert REGISTRY["queue_sla"].summarize(p, obs) == "oldest wait 90s vs SLA 120s (opens ≥ 96s, clears < 84s)"
+    assert REGISTRY["queue_sla"].at_open(obs) == "90s"
+
+
+def test_summarize_queue_sla_fractional_thresholds():
+    p = QueueSlaParams(threshold_pct=90)
+    obs = _observed("queue_sla", p, queue(130, 125, at="10:15:00"), "10:15:00")
+    assert REGISTRY["queue_sla"].summarize(p, obs) == "oldest wait 130s vs SLA 125s (opens ≥ 112.5s, clears < 100s)"
+
+
+def test_summarize_queue_backlog():
+    p = QueueBacklogParams(max_waiting=20)
+    obs = _observed("queue_backlog", p, queue_tix(17), "09:50:00")
+    assert REGISTRY["queue_backlog"].summarize(p, obs) == "17 waiting (opens > 20, clears ≤ 15)"
+    assert REGISTRY["queue_backlog"].at_open(obs) == "17 waiting"
+
+
+def test_summarize_adherence_open_and_resolved():
+    p, t = AdherenceParams(min_minutes=10), REGISTRY["agent_adherence"]
+    obs = _observed("agent_adherence", p, agent_violating(start="09:35:00", at="09:45:00"), "09:45:00")
+    assert t.summarize(p, obs) == "out of adherence since 09:35"
+    assert t.summarize(p, _observed("agent_adherence", p, _build(check(ts("10:10:30"), "a_19", False)),
+                                    "10:10:30")) == "back in adherence"
+    assert t.at_open(obs) is None
+
+
+def test_summarize_adherence_keeps_seconds_when_present():
+    p = AdherenceParams(min_minutes=10)
+    obs = _observed("agent_adherence", p, agent_violating(start="10:15:30", at="10:25:30"), "10:25:30")
+    assert REGISTRY["agent_adherence"].summarize(p, obs) == "out of adherence since 10:15:30"
+
+
+def test_summarize_state_duration_open_and_resolved():
+    p, t = StateDurationParams(state="on_call", min_minutes=45), REGISTRY["agent_state_duration"]
+    obs = _observed("agent_state_duration", p, agent_in("on_call", since="09:10:00"), "09:55:00")
+    assert t.summarize(p, obs) == "on_call since 09:10"
+    done = _observed("agent_state_duration", p, agent_in("available", since="10:20:00"), "10:20:00")
+    assert t.summarize(p, done) == "now available"
+    assert t.at_open(obs) is None
+
+
+@pytest.mark.parametrize("name,params", [
+    ("queue_sla", QueueSlaParams()), ("queue_backlog", QueueBacklogParams(max_waiting=20)),
+    ("agent_adherence", AdherenceParams(min_minutes=10)),
+    ("agent_state_duration", StateDurationParams(state="on_call", min_minutes=45))])
+def test_summarize_empty_observed_is_empty(name, params):
+    assert REGISTRY[name].summarize(params, {}) == "" and REGISTRY[name].at_open({}) is None

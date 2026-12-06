@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from notifications.alarms import Alarm, Notification
 from notifications.engine import Engine
-from notifications.outbox import Notifier, drain, format_notification
+from notifications.outbox import Notifier, drain, reason_suffix
 from notifications.rules import OrgConfig, Rule, RuleValidationError, Scope, parse_rule
 from notifications.store import SqliteStateStore
 
@@ -37,8 +37,7 @@ def _notification_json(n: Notification) -> dict[str, Any]:
 
 
 def _row(n: Notification) -> str:
-    detail = format_notification(n).split(" · ", 2)[-1]
-    cells = [n.condition_at.strftime("%H:%M:%S"), n.kind, n.owner_id, n.title, detail]
+    cells = [n.condition_at.strftime("%H:%M:%S"), n.kind, n.owner_id, n.title, n.detail + reason_suffix(n)]
     return "<tr>" + "".join(f"<td>{html.escape(c)}</td>" for c in cells) + "</tr>"
 
 

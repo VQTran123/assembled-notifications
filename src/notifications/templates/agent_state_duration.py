@@ -1,10 +1,10 @@
 from datetime import datetime, timedelta
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from notifications.entity import EntityState, observed_at
-from notifications.templates.base import NO_OPINION, Evaluation
+from notifications.templates.base import NO_OPINION, Evaluation, clock
 
 
 class StateDurationParams(BaseModel):
@@ -37,3 +37,12 @@ class AgentStateDurationTemplate:
 
     def describe(self, params: StateDurationParams, entity_id: str) -> str:
         return f"{entity_id} {params.state} ≥ {params.min_minutes} min"
+
+    def summarize(self, params: StateDurationParams, observed: dict[str, Any]) -> str:
+        current, since = observed.get("current_state"), observed.get("state_since")
+        if current is None or since is None:
+            return ""
+        return f"{current} since {clock(since)}" if current == params.state else f"now {current}"
+
+    def at_open(self, observed: dict[str, Any]) -> str | None:
+        return None  # the opening value (a start time) never changes while the alarm is open

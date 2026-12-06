@@ -21,6 +21,7 @@ class Alarm:
     resolve_reason: str | None = None
     last_observed: dict[str, Any] = field(default_factory=dict)
     last_observed_at: datetime | None = None
+    opened_observed: dict[str, Any] = field(default_factory=dict)
 
 
 def alarm_id_for(rule_id: str, entity_id: str, seq: int) -> str:
@@ -41,6 +42,7 @@ class Notification:
     observed_at: datetime | None
     condition_at: datetime
     emitted_at: datetime
+    detail: str = ""  # plain-English line from the template, rendered by the notifier
     reason: str | None = None
     sent_at: datetime | None = None
 

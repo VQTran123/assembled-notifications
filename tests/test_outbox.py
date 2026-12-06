@@ -10,25 +10,32 @@ def store():
     return SqliteStateStore(":memory:")
 
 
-def test_format_reminder_shows_data_age():
+def test_format_renders_detail():
     text = format_notification(make_notification(
-        kind="reminder", condition_at=ts("09:45:00"), observed_at=ts("09:40:00"),
-        title="billing SLA ≥ 100%", observed={"longest_wait_sec": 240}))
-    assert text.startswith("[09:45:00] REMINDER lead_maria · billing SLA ≥ 100% · ")
-    assert "longest_wait_sec=240" in text and "(as of 09:40:00, 5m ago)" in text
+        kind="reminder", condition_at=ts("09:45:00"), title="billing SLA ≥ 100%",
+        detail="oldest wait 260s vs SLA 120s (opens ≥ 120s, clears < 108s) (as of 09:45:00, 0m ago)"))
+    assert text == ("[09:45:00] REMINDER lead_maria · billing SLA ≥ 100% · oldest wait 260s vs SLA 120s"
+                    " (opens ≥ 120s, clears < 108s) (as of 09:45:00, 0m ago)")
 
 
-def test_format_opened_has_no_age_and_renders_datetimes():
-    text = format_notification(make_notification(
-        observed={"a": 1, "since": ts("09:10:00"), "b": "x"}))
-    assert text == "[09:30:00] OPENED   lead_maria · billing SLA ≥ 100% · a=1, since=09:10:00, b=x"
+def test_format_without_detail_has_no_trailing_separator():
+    assert format_notification(make_notification()) == "[09:30:00] OPENED   lead_maria · billing SLA ≥ 100%"
+    assert format_notification(make_notification(kind="closed", reason="rule_paused")) == (
+        "[09:30:00] CLOSED   lead_maria · billing SLA ≥ 100% reason=rule_paused")
 
 
 def test_format_reason_only_when_not_cleared():
     assert "reason" not in format_notification(make_notification(kind="resolved", reason="cleared"))
-    assert format_notification(make_notification(kind="closed", reason="rule_deleted")).endswith(
-        " reason=rule_deleted")
+    assert format_notification(make_notification(kind="closed", reason="rule_deleted", detail="x")).endswith(
+        " · x reason=rule_deleted")
     assert "reason" not in format_notification(make_notification(kind="opened", reason="x"))
+
+
+def test_detail_round_trips_through_outbox(store):
+    store.add_notification(make_notification(notification_id="d1", detail="17 waiting (opens > 20, clears ≤ 15)",
+                                             observed={"tickets_waiting": 17}))
+    [n] = store.list_notifications()
+    assert n.detail == "17 waiting (opens > 20, clears ≤ 15)" and n.observed == {"tickets_waiting": 17}
 
 
 def test_drain_sends_once(store):

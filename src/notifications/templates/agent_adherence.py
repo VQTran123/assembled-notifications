@@ -1,10 +1,10 @@
 from datetime import datetime, timedelta
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from notifications.entity import EntityState, observed_at
-from notifications.templates.base import NO_OPINION, Evaluation
+from notifications.templates.base import NO_OPINION, Evaluation, clock
 
 
 class AdherenceParams(BaseModel):
@@ -34,3 +34,12 @@ class AgentAdherenceTemplate:
 
     def describe(self, params: AdherenceParams, entity_id: str) -> str:
         return f"{entity_id} out of adherence ≥ {params.min_minutes} min"
+
+    def summarize(self, params: AdherenceParams, observed: dict[str, Any]) -> str:
+        if observed.get("in_violation") is False:
+            return "back in adherence"
+        start = observed.get("violation_start")
+        return f"out of adherence since {clock(start)}" if start is not None else ""
+
+    def at_open(self, observed: dict[str, Any]) -> str | None:
+        return None  # the opening value (a start time) never changes while the alarm is open

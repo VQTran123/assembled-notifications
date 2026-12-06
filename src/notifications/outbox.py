@@ -1,4 +1,3 @@
-from datetime import datetime
 from typing import Protocol
 
 from notifications.alarms import Notification
@@ -20,22 +19,17 @@ class ConsoleNotifier:
                 f.write(text + "\n")
 
 
-def _hms(t: datetime) -> str:
-    return t.strftime("%H:%M:%S")
-
-
-def _value(v) -> str:
-    return _hms(v) if isinstance(v, datetime) else str(v)
+def reason_suffix(n: Notification) -> str:
+    """` reason=…` on resolved/closed notifications that did not simply clear."""
+    if n.kind in ("resolved", "closed") and n.reason and n.reason != "cleared":
+        return f" reason={n.reason}"
+    return ""
 
 
 def format_notification(n: Notification) -> str:
-    detail = ", ".join(f"{k}={_value(v)}" for k, v in n.observed.items())
-    if n.observed_at is not None:
-        age = int((n.condition_at - n.observed_at).total_seconds() // 60)
-        detail += f" (as of {_hms(n.observed_at)}, {age}m ago)"
-    if n.kind in ("resolved", "closed") and n.reason and n.reason != "cleared":
-        detail += f" reason={n.reason}"
-    return f"[{_hms(n.condition_at)}] {n.kind.upper():<8} {n.owner_id} · {n.title} · {detail}"
+    detail = f" · {n.detail}" if n.detail else ""
+    return (f"[{n.condition_at.strftime('%H:%M:%S')}] {n.kind.upper():<8} {n.owner_id} · {n.title}"
+            f"{detail}{reason_suffix(n)}")
 
 
 def drain(store: SqliteStateStore, notifier: Notifier) -> int:

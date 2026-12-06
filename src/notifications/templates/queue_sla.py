@@ -1,10 +1,10 @@
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from notifications.entity import EntityState, observed_at
-from notifications.templates.base import NO_OPINION, Evaluation
+from notifications.templates.base import NO_OPINION, Evaluation, number
 
 
 class QueueSlaParams(BaseModel):
@@ -42,3 +42,14 @@ class QueueSlaTemplate:
 
     def describe(self, params: QueueSlaParams, entity_id: str) -> str:
         return f"{entity_id} SLA ≥ {params.threshold_pct}%"
+
+    def summarize(self, params: QueueSlaParams, observed: dict[str, Any]) -> str:
+        if "longest_wait_sec" not in observed:
+            return ""
+        sla = observed["sla_target_sec"]
+        return (f"oldest wait {observed['longest_wait_sec']}s vs SLA {sla}s"
+                f" (opens ≥ {number(sla * params.threshold_pct / 100)}s,"
+                f" clears < {number(sla * params.clear_pct / 100)}s)")
+
+    def at_open(self, observed: dict[str, Any]) -> str | None:
+        return f"{observed['longest_wait_sec']}s" if "longest_wait_sec" in observed else None

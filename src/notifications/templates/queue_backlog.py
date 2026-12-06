@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -40,3 +40,11 @@ class QueueBacklogTemplate:
 
     def describe(self, params: QueueBacklogParams, entity_id: str) -> str:
         return f"{entity_id} backlog > {params.max_waiting}"
+
+    def summarize(self, params: QueueBacklogParams, observed: dict[str, Any]) -> str:
+        if "tickets_waiting" not in observed:
+            return ""
+        return f"{observed['tickets_waiting']} waiting (opens > {params.max_waiting}, clears ≤ {params.clear_at})"
+
+    def at_open(self, observed: dict[str, Any]) -> str | None:
+        return f"{observed['tickets_waiting']} waiting" if "tickets_waiting" in observed else None
