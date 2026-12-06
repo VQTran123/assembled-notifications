@@ -59,3 +59,26 @@ def make_alarm(rule_id, entity_id, condition_hhmmss, **overrides):
         next_reminder_at=condition_at + timedelta(minutes=15))
     fields.update(overrides)
     return Alarm(**fields)
+
+
+@pytest.fixture
+def engine(org):
+    from notifications.engine import Engine
+    from notifications.store import SqliteStateStore
+
+    return Engine(SqliteStateStore(":memory:"), org)
+
+
+def add_rule(engine, rule_id, template, *, queues=None, agents=None, group=None, params=None,
+             owner="lead_maria", remind_every_min=15):
+    from notifications.rules import Rule, Scope, validate_rule
+
+    rule = Rule(rule_id=rule_id, owner_id=owner, template=template,
+                scope=Scope(queues=queues, agents=agents, group=group),
+                params=params or {}, remind_every_min=remind_every_min)
+    engine.store.put_rule(validate_rule(rule, engine.org))
+    return []
+
+
+def kinds(notifs):
+    return [(n.rule_id, n.entity_id, n.kind, n.condition_at) for n in notifs]

@@ -156,3 +156,17 @@ def test_notification_outbox_ordering_and_sent(store):
     store.mark_sent(a.notification_id, ts("09:31:00"))
     assert a.notification_id not in [n.notification_id for n in store.unsent_notifications()]
     assert [n for n in store.list_notifications() if n.notification_id == a.notification_id][0].sent_at == ts("09:31:00")
+
+
+def test_savepoint_rolls_back_only_its_own_writes(store):
+    with store.transaction():
+        store.mark_processed("outer")
+        with pytest.raises(RuntimeError):
+            with store.savepoint():
+                store.mark_processed("inner")
+                raise RuntimeError
+        with store.savepoint():
+            store.mark_processed("kept")
+    assert store.mark_processed("outer") is False
+    assert store.mark_processed("kept") is False
+    assert store.mark_processed("inner") is True

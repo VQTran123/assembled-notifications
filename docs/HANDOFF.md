@@ -86,3 +86,23 @@ When you finish a task, append a section **at the end** using this shape. Do not
 - `transaction()` nests via a depth counter; writes outside it autocommit. `put_alarm` is an `ON CONFLICT(alarm_id)` upsert, so a second open alarm for the same rule/entity raises `sqlite3.IntegrityError`.
 **Gotchas for later tasks:** `due_reminders`/`due_deadlines` compare ISO strings, so all datetimes must be UTC (`+00:00`). `list_alarms` orders by `opened_at, alarm_id`. A dict containing a literal single key `__dt__` would be misdecoded (not a real case).
 **Test helpers added (where):** `tests/conftest.py`: `make_alarm(rule_id, entity_id, condition_hhmmss, **overrides)`.
+
+## Task 6 — Engine: events, timers, lifecycle
+**Built:** `notifications.engine.Engine` (spec §10 order of work, deadlines/reminders on event time, OPEN → RESOLVED, outbox writes) and `SqliteStateStore.savepoint()`.
+**Public interfaces (exact names/signatures others use):**
+- `Engine(store, org, templates=REGISTRY, source_id="replay")`; public `.store`, `.org`, `.watermark` (loaded from `get_position` on init).
+- `handle_event(event, position) -> list[Notification]`, `skip(position) -> None`, `finish() -> list[Notification]` (each returns only notifications written during that call).
+- Private, reusable for Task 7: `_route(event)`, `_isolated(rule_id, entity_id)` (savepoint + log + drop that rule's emitted notifications), `_evaluate_rule(rule, entity, now)`, `_apply(rule, entity, ev, now)`, `_open`, `_resolve(rule, alarm, now, reason, kind="resolved", ev=None)`, `_advance(now, inclusive)`, `_fire_reminder(rule, alarm, now)`, `_emit(...)`.
+- `SqliteStateStore.savepoint()` context manager: `SAVEPOINT sp_n` / `RELEASE`; on exception `ROLLBACK TO` + `RELEASE`, re-raises.
+**Decisions / deviations from the plan:**
+- `_apply` has no `edit` flag (controller: reconciliation is Task 7); Task 7 adds whatever edit behavior it needs. `_resolve` already takes `reason`/`kind` and an optional `ev` (without one it reports the alarm's `last_observed`), so `closed`/`rule_edited` can reuse it.
+- Rule isolation uses a SAVEPOINT per rule (evaluate + apply) and per reminder; a failure rolls back only that rule's writes and its in-memory emitted list. Deadline firing clears the deadline outside the savepoint, so a failing rule does not retry it forever.
+- `now` for event-driven evaluation is the watermark; timers fired by `_advance(event.ts)` use `event.ts` as `now`/`emitted_at`.
+- Resolve notifications carry `reason="cleared"`; `condition_at` = clearing evaluation's `condition_at` or `now`.
+- If the transaction raises, the in-memory watermark is restored.
+- Reminders fire once per `_advance` per alarm (`next_reminder_at = due + remind`); if an event gap spans several reminder intervals, the remaining ones catch up on later events rather than bursting.
+**Gotchas for later tasks:**
+- Params come from `params_model(rule)`, which reads the global `REGISTRY`; a custom `templates=` mapping must use names also in `REGISTRY` (tests use `monkeypatch.setitem(REGISTRY, ...)`).
+- `alarm_id` is `rule:entity:condition_at`; an alarm that resolves and reopens with the same `condition_at` (two same-ts events) would reuse the id and overwrite the resolved row.
+- `_advance` skips due deadlines whose rule is missing/disabled (and clears them); reminders for an alarm whose rule row is gone are logged and skipped (Task 7 closes alarms on delete).
+**Test helpers added (where):** `tests/conftest.py`: `engine` fixture (`Engine` over `:memory:` with `org`), `add_rule(engine, rule_id, template, *, queues=None, agents=None, group=None, params=None, owner="lead_maria", remind_every_min=15)` (stores via `put_rule(validate_rule(...))`, returns `[]`; Task 7 switches to `engine.upsert_rule`), `kinds(notifs)`.

@@ -1,0 +1,175 @@
+"""Alarm engine: routes events to rules, drives the OPEN -> RESOLVED lifecycle and fires
+deadlines and reminders on event time, writing notifications to the outbox."""
+import logging
+from contextlib import contextmanager
+from datetime import datetime, timedelta
+from typing import Any, Iterator, Mapping
+
+from notifications.alarms import Alarm, Notification, alarm_id_for, notification_id_for
+from notifications.entity import EntityState, apply_event, is_stale, new_entity
+from notifications.events import Event
+from notifications.rules import OrgConfig, Rule, params_model, resolve_scope
+from notifications.store import SqliteStateStore
+from notifications.templates import REGISTRY, Evaluation, Template
+
+log = logging.getLogger("notifications.engine")
+
+
+class Engine:
+    def __init__(self, store: SqliteStateStore, org: OrgConfig,
+                 templates: Mapping[str, Template] = REGISTRY, source_id: str = "replay"):
+        self.store = store
+        self.org = org
+        self._templates = templates
+        self._source_id = source_id
+        _, self.watermark = store.get_position(source_id)
+        self._emitted: list[Notification] = []
+
+    # public API
+    def handle_event(self, event: Event, position: int) -> list[Notification]:
+        """Spec §10 order of work, in one transaction with the stream position."""
+        with self._unit_of_work():
+            if self.store.mark_processed(event.event_id):
+                self._process(event)
+            else:
+                log.info("duplicate event %s skipped", event.event_id)
+            self.store.set_position(self._source_id, position, self.watermark)
+        return self._emitted
+
+    def skip(self, position: int) -> None:
+        """Record the position of an unparseable line."""
+        with self.store.transaction():
+            self.store.set_position(self._source_id, position, self.watermark)
+
+    def finish(self) -> list[Notification]:
+        """End of input: fire everything due at or before the watermark."""
+        with self._unit_of_work():
+            if self.watermark is not None:
+                self._advance(self.watermark, inclusive=True)
+        return self._emitted
+
+    # event processing
+    @contextmanager
+    def _unit_of_work(self) -> Iterator[None]:
+        self._emitted = []
+        watermark = self.watermark
+        try:
+            with self.store.transaction():
+                yield
+        except BaseException:
+            self.watermark, self._emitted = watermark, []
+            raise
+
+    def _process(self, event: Event) -> None:
+        if self.watermark is None or event.ts > self.watermark:
+            self._advance(event.ts, inclusive=False)
+            self.watermark = event.ts
+        entity = self.store.get_entity(new_entity(event).key) or new_entity(event)
+        if is_stale(entity, event):
+            log.warning("stale %s %s for %s dropped", event.type, event.event_id, event.entity_id)
+            return
+        entity = apply_event(entity, event)
+        self.store.put_entity(entity)
+        for rule in self._route(event):
+            self._evaluate_rule(rule, entity, self.watermark)
+
+    def _route(self, event: Event) -> list[Rule]:
+        return [rule for rule in self.store.list_rules(enabled_only=True)
+                if (template := self._templates.get(rule.template)) is not None
+                and template.entity_kind == event.entity_kind
+                and event.type in template.watches
+                and event.entity_id in resolve_scope(rule, self.org)]
+
+    @contextmanager
+    def _isolated(self, rule_id: str, entity_id: str) -> Iterator[None]:
+        """Rule isolation: a failing rule leaves no writes or notifications; others proceed."""
+        emitted = len(self._emitted)
+        try:
+            with self.store.savepoint():
+                yield
+        except Exception:
+            del self._emitted[emitted:]
+            log.exception("rule %s failed for %s; skipped", rule_id, entity_id)
+
+    def _evaluate_rule(self, rule: Rule, entity: EntityState, now: datetime) -> None:
+        with self._isolated(rule.rule_id, entity.key.entity_id):
+            ev = self._templates[rule.template].evaluate(params_model(rule), entity, now)
+            self._apply(rule, entity, ev, now)
+
+    # timers
+    def _advance(self, now: datetime, inclusive: bool) -> None:
+        """Fire deadlines, then reminders, due before `now` (or at it, if inclusive)."""
+        for rule_id, key, _due in self.store.due_deadlines(now, inclusive):
+            self.store.clear_deadline(rule_id, key)
+            rule = self.store.get_rule(rule_id)
+            entity = self.store.get_entity(key)
+            if rule is None or not rule.enabled or entity is None:
+                continue
+            self._evaluate_rule(rule, entity, now)
+        for alarm in self.store.due_reminders(now, inclusive):
+            rule = self.store.get_rule(alarm.rule_id)
+            if rule is None:
+                log.warning("alarm %s has no rule %s; reminder skipped", alarm.alarm_id, alarm.rule_id)
+                continue
+            with self._isolated(rule.rule_id, alarm.key.entity_id):
+                self._fire_reminder(rule, alarm, now)
+
+    def _fire_reminder(self, rule: Rule, alarm: Alarm, now: datetime) -> None:
+        due = alarm.next_reminder_at
+        alarm.last_notified_at = due
+        alarm.next_reminder_at = due + timedelta(minutes=rule.remind_every_min)
+        self.store.put_alarm(alarm)
+        self._emit(rule, alarm, "reminder", due, alarm.last_observed, alarm.last_observed_at, now)
+
+    # lifecycle
+    def _apply(self, rule: Rule, entity: EntityState, ev: Evaluation, now: datetime) -> None:
+        alarm = self.store.get_open_alarm(rule.rule_id, entity.key)
+        if alarm is None:
+            if ev.open:
+                self._open(rule, entity, ev, now)
+            elif ev.deadline is not None:
+                self.store.set_deadline(rule.rule_id, entity.key, ev.deadline)
+            elif ev.clear:
+                self.store.clear_deadline(rule.rule_id, entity.key)
+        elif ev.clear:
+            self._resolve(rule, alarm, now, reason="cleared", ev=ev)
+        elif ev.observed:
+            alarm.last_observed, alarm.last_observed_at = ev.observed, ev.observed_at
+            self.store.put_alarm(alarm)
+
+    def _open(self, rule: Rule, entity: EntityState, ev: Evaluation, now: datetime) -> None:
+        condition_at = ev.condition_at or now
+        self.store.clear_deadline(rule.rule_id, entity.key)
+        alarm = Alarm(
+            alarm_id=alarm_id_for(rule.rule_id, entity.key.entity_id, condition_at),
+            rule_id=rule.rule_id, owner_id=rule.owner_id, key=entity.key, status="open",
+            condition_at=condition_at, opened_at=now, last_notified_at=condition_at,
+            next_reminder_at=condition_at + timedelta(minutes=rule.remind_every_min),
+            last_observed=ev.observed, last_observed_at=ev.observed_at)
+        self.store.put_alarm(alarm)
+        self._emit(rule, alarm, "opened", condition_at, ev.observed, ev.observed_at, now)
+
+    def _resolve(self, rule: Rule, alarm: Alarm, now: datetime, reason: str,
+                 kind: str = "resolved", ev: Evaluation | None = None) -> None:
+        """Close an open alarm. With an evaluation, report its values; otherwise the last seen."""
+        if ev is not None and ev.observed:
+            alarm.last_observed, alarm.last_observed_at = ev.observed, ev.observed_at
+        alarm.status, alarm.resolved_at, alarm.resolve_reason = "resolved", now, reason
+        self.store.put_alarm(alarm)
+        condition_at = (ev.condition_at if ev is not None else None) or now
+        self._emit(rule, alarm, kind, condition_at, alarm.last_observed, alarm.last_observed_at, now,
+                   reason=reason)
+
+    def _emit(self, rule: Rule, alarm: Alarm, kind: str, condition_at: datetime,
+              observed: dict[str, Any], observed_at: datetime | None, now: datetime,
+              reason: str | None = None) -> None:
+        seq = self.store.count_notifications(alarm.alarm_id)
+        entity_id = alarm.key.entity_id
+        notification = Notification(
+            notification_id=notification_id_for(alarm.alarm_id, kind, seq), alarm_id=alarm.alarm_id,
+            owner_id=alarm.owner_id, rule_id=rule.rule_id, entity_id=entity_id, kind=kind,
+            title=self._templates[rule.template].describe(params_model(rule), entity_id),
+            observed=observed, observed_at=observed_at, condition_at=condition_at, emitted_at=now,
+            reason=reason)
+        self.store.add_notification(notification)
+        self._emitted.append(notification)

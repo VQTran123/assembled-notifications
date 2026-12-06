@@ -74,6 +74,7 @@ class SqliteStateStore:
         self._conn = sqlite3.connect(path, isolation_level=None)
         self._conn.row_factory = sqlite3.Row
         self._depth = 0
+        self._savepoints = 0
         self._conn.executescript(_SCHEMA)
 
     @contextmanager
@@ -96,6 +97,23 @@ class SqliteStateStore:
             self._conn.execute("COMMIT")
         finally:
             self._depth = 0
+
+    @contextmanager
+    def savepoint(self) -> Iterator[None]:
+        """Roll back only this block's writes if it raises; the exception propagates."""
+        self._savepoints += 1
+        name = f"sp_{self._savepoints}"
+        self._conn.execute(f"SAVEPOINT {name}")
+        try:
+            yield
+        except BaseException:
+            self._conn.execute(f"ROLLBACK TO {name}")
+            self._conn.execute(f"RELEASE {name}")
+            raise
+        else:
+            self._conn.execute(f"RELEASE {name}")
+        finally:
+            self._savepoints -= 1
 
     def mark_processed(self, event_id: str) -> bool:
         cur = self._conn.execute("INSERT OR IGNORE INTO processed_events (event_id) VALUES (?)", (event_id,))
