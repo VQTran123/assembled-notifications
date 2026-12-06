@@ -1,0 +1,29 @@
+# Implementation Handoff Log
+
+Shared catch-up notes for everyone (human or agent) building this system. Read this before starting a task; append to it when you finish one.
+
+- **Spec:** `docs/superpowers/specs/2026-12-06-intraday-notifications-design.md`
+- **Plan:** `docs/superpowers/plans/2026-12-06-intraday-notifications.md`
+- **Setup:** `python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'`; tests: `.venv/bin/python -m pytest`
+
+## How to add an entry
+
+When you finish a task, append a section **at the end** using this shape. Keep it short and factual; it is for the next builder, not a report to a manager.
+
+```
+## Task N — <name>  (commit <sha7>)
+**Built:** one or two lines.
+**Public interfaces (exact names/signatures others use):** bullets.
+**Decisions / deviations from the plan:** bullets with the reason, or "none".
+**Gotchas for later tasks:** bullets, or "none".
+**Test helpers added (where):** bullets, or "none".
+```
+
+## Cross-task conventions (set by the controller before Task 1)
+
+- Shared test helpers live in `tests/conftest.py`: `ts()` and event builders (Task 2), `make_alarm` (Task 5), `add_rule` / `kinds` (Task 6), `make_notification` / `FakeNotifier` (Task 8). Task-local fixtures (e.g. template `EntityState` builders) stay in that task's test file.
+- Template `observed` dicts use the event's own field names (`longest_wait_sec`, `tickets_waiting`, `violation_start`, `current_state`, …) plus threshold keys.
+- `SqliteStateStore.put_alarm` upserts with `INSERT … ON CONFLICT(alarm_id) DO UPDATE`, never `INSERT OR REPLACE`, so the one-open-alarm partial unique index raises instead of silently deleting a row.
+- `Engine` exposes `.store` and `.org` as public attributes.
+
+---
