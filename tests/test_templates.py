@@ -118,3 +118,10 @@ def test_param_ranges_and_defaults():
             QueueBacklogParams(max_waiting=bad)
     assert QueueSlaParams().threshold_pct == 100
     assert QueueSlaParams().model_dump() == {"threshold_pct": 100, "clear_pct": 90}
+
+
+def test_params_models_forbid_unknown_keys():
+    from pydantic import ValidationError
+    from notifications.templates import QueueSlaParams
+    with pytest.raises(ValidationError):
+        QueueSlaParams(thresold_pct=50)

@@ -1,13 +1,15 @@
 from datetime import datetime, timedelta
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from notifications.entity import EntityState, observed_at
 from notifications.templates.base import NO_OPINION, Evaluation
 
 
 class AdherenceParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     min_minutes: int = Field(gt=0)
 
 

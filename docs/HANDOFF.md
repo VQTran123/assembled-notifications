@@ -72,3 +72,4 @@ When you finish a task, append a section **at the end** using this shape. Do not
 **Decisions / deviations from the plan:** validation order template -> params -> scope. Queue templates need a `queues` scope; agent templates accept `agents` or `group` only. Params reason is `"<field>: <msg>; ..."` from the pydantic errors. `Scope` with none or more than one field set raises `ValidationError`.
 **Gotchas for later tasks:** `validate_rule` does not check `owner_id` otherwise; `resolve_scope` / `params_model` assume an already-validated rule (unknown template/group raises `KeyError`).
 **Test helpers added (where):** `tests/conftest.py`: `org` fixture (queues billing/tier_2/vip; `team_maria`/`lead_maria` with 8 agents, `team_sam`/`lead_sam` with `a_99`).
+**Fix round 1:** the four params models in `templates/*.py` now use `extra="forbid"`, so unknown/misspelled param keys raise `ValidationError` (surfaced as `RuleValidationError(field="params")` naming the key).

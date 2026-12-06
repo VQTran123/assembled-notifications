@@ -80,3 +80,10 @@ def test_load_org(tmp_path):
     p.write_text(json.dumps({"queues": ["billing"], "groups": {"t": {"lead_id": "l", "agent_ids": ["a_1"]}}}))
     o = load_org(str(p))
     assert o.queues == ["billing"] and o.groups["t"].lead_id == "l" and o.groups["t"].agent_ids == ["a_1"]
+
+
+def test_unknown_param_key_rejected(org):
+    with pytest.raises(RuleValidationError) as exc:
+        validate_rule(Rule(rule_id="r", owner_id="lead_maria", template="queue_sla", scope=Scope(queues=["billing"]), params={"thresold_pct": 50}), org)
+    assert exc.value.field == "params"
+    assert "thresold_pct" in exc.value.reason

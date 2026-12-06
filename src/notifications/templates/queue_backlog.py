@@ -1,13 +1,15 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from notifications.entity import EntityState, observed_at
 from notifications.templates.base import NO_OPINION, Evaluation
 
 
 class QueueBacklogParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     max_waiting: int = Field(ge=1)
     clear_at: int | None = Field(default=None, ge=0)
 
