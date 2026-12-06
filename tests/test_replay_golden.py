@@ -1,7 +1,5 @@
 from collections import Counter
 
-import pytest
-
 from notifications.replay import FileReplaySource, run_replay
 from tests.conftest import FakeNotifier
 
@@ -26,10 +24,10 @@ EXPECTED = sorted([
     ("r_billing_backlog", "billing", "opened",   "09:36:00"),
     ("r_billing_backlog", "billing", "reminder", "09:51:00"),
     ("r_billing_backlog", "billing", "resolved", "10:00:00"),
-    # a_19 violation since 09:35 → 09:45; clean check 10:10:30
+    # a_19 violation since 09:35 → opens 09:45; reminder 09:45 + 15 min = 10:00;
+    # clean check 10:10:30 resolves before the 10:15 slot
     ("r_team_adherence", "a_19", "opened",   "09:45:00"),
-    ("r_team_adherence", "a_19", "reminder", "09:55:00"),
-    ("r_team_adherence", "a_19", "reminder", "10:05:00"),
+    ("r_team_adherence", "a_19", "reminder", "10:00:00"),
     ("r_team_adherence", "a_19", "resolved", "10:10:30"),
     # a_88 violation since 10:00 → 10:10; still violating at 10:30
     ("r_team_adherence", "a_88", "opened",   "10:10:00"),
@@ -59,26 +57,13 @@ def _golden(tmp_path, sent):
                          for n in store.list_notifications(limit=1000))
 
 
-# Disputed, pending controller ruling: the a_19 adherence reminders. With remind_every_min=15 and
-# condition_at 09:45, slots are 10:00 and 10:15; the alarm resolves at 10:10:30, so the engine emits a
-# single reminder at 10:00. EXPECTED lists 09:55 and 10:05 (a 10-minute cadence).
-def _disputed(row):
-    return row[:3] == ("r_team_adherence", "a_19", "reminder")
-
-
 def test_golden_replay(tmp_path):
     sent = []
     store, got = _golden(tmp_path, sent)
-    assert [r for r in got if not _disputed(r)] == [r for r in EXPECTED if not _disputed(r)]
+    assert got == EXPECTED
+    assert len(got) == 28
     assert len(sent) == len(got)
     assert store.unsent_notifications() == []
-
-
-@pytest.mark.xfail(strict=True, reason="EXPECTED a_19 reminders 09:55/10:05 assume a 10-minute cadence; "
-                                       "seed remind_every_min is 15 (slots 10:00, 10:15). Awaiting controller ruling.")
-def test_golden_replay_a19_adherence_reminders(tmp_path):
-    _, got = _golden(tmp_path, [])
-    assert [r for r in got if _disputed(r)] == [r for r in EXPECTED if _disputed(r)]
 
 
 def test_restart_matches_uninterrupted_run(tmp_path):        # Review Focus #3

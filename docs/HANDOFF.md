@@ -147,7 +147,7 @@ When you finish a task, append a section **at the end** using this shape. Do not
 - Seed rules are upserted via `engine.upsert_rule` only when `store.get_rule(id)` is None, so a resumed db keeps edits/pauses. `drain` runs after seeding, after every line, and after `finish()`.
 - `stop_after` counts lines (parsed or skipped) handled in this call; the check happens before reading the next line, so a run whose source is exhausted at exactly N still calls `finish()`.
 - Unparseable lines: `logging.getLogger("notifications.replay").warning("skipping unparseable line %d: ...")` + `engine.skip(position)`.
-- Golden test: the `r_team_adherence`/`a_19` reminder rows are disputed (EXPECTED says 09:55/10:05, engine gives one at 10:00 with a 15-minute cadence) and are split into a strict-xfail test pending a controller ruling; EXPECTED itself is unchanged.
+- Golden EXPECTED has 28 notifications. The a_19 adherence reminder is at 10:00 (the 09:45 open + 15 min). The brief's original 09:55/10:05 rows came from a hand-derivation error, and the controller corrected them.
 **Gotchas for later tasks:**
 - Console output is in emission order, not strictly `condition_at` order: a reminder due at a slot fires on the first event strictly after it, so a 10:25:30 open can print before 10:25:00 reminders.
 - Re-running the replay on a finished db delivers nothing (position is at the end, outbox drained).
