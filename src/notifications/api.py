@@ -7,12 +7,12 @@ from typing import Any
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import HTMLResponse, JSONResponse, Response
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from notifications.alarms import Alarm, Notification
 from notifications.engine import Engine
 from notifications.outbox import Notifier, drain, format_notification
-from notifications.rules import OrgConfig, Rule, RuleValidationError, Scope
+from notifications.rules import OrgConfig, Rule, RuleValidationError, Scope, parse_rule
 from notifications.store import SqliteStateStore
 
 
@@ -21,7 +21,7 @@ class RulePatch(BaseModel):
 
     scope: Scope | None = None
     params: dict[str, Any] | None = None
-    remind_every_min: int | None = None
+    remind_every_min: int | None = Field(None, ge=5)
     enabled: bool | None = None
 
 
@@ -96,10 +96,7 @@ def create_app(store: SqliteStateStore, org: OrgConfig, notifier: Notifier) -> F
     @app.patch("/rules/{rule_id}")
     def patch_rule(rule_id: str, patch: RulePatch) -> dict[str, Any]:
         with lock:
-            merged = _get_rule(rule_id).model_copy(
-                update=patch.model_dump(exclude_unset=True, exclude_none=True))
-            if patch.scope is not None:
-                merged.scope = patch.scope
+            merged = parse_rule({**_get_rule(rule_id).model_dump(), **patch.model_dump(exclude_unset=True)})
             engine.upsert_rule(merged)
             drain(store, notifier)
             return store.get_rule(rule_id).model_dump(mode="json")

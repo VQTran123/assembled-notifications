@@ -76,3 +76,19 @@ def test_notifications_json_newest_first_with_iso_times(client):
 def test_index_page_lists_notifications(client):
     text = client.get("/").text
     assert "a_07 on_call ≥ 45 min" in text and "<table>" in text
+
+
+@pytest.mark.parametrize("value", [1, 0, -5])
+def test_patch_remind_below_minimum_rejected_and_rules_still_list(client, value):
+    r = client.patch("/rules/r_team_long_call", json={"remind_every_min": value})
+    assert r.status_code == 422
+    assert client.get("/rules").status_code == 200
+    assert client.get("/rules/r_team_long_call").json()["remind_every_min"] == 15
+
+
+@pytest.mark.parametrize("scope", [{"agents": []}, {"queues": []}, {"group": ""}])
+def test_patch_empty_scope_rejected(client, scope):
+    r = client.patch("/rules/r_team_long_call", json={"scope": scope})
+    assert r.status_code == 422
+    assert client.get("/rules/r_team_long_call").json()["scope"]["group"] == "team_maria"
+    assert client.get("/alarms", params={"status": "open", "owner_id": "lead_maria"}).json()

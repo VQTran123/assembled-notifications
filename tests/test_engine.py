@@ -212,3 +212,12 @@ def test_reopen_with_same_condition_at_creates_new_alarm(engine):
     alarms = engine.store.list_alarms()
     assert [(a.alarm_id, a.status) for a in alarms] == [("r:a_31:0", "resolved"), ("r:a_31:1", "open")]
     assert n[0].alarm_id == "r:a_31:1" and n[0].notification_id == "r:a_31:1:opened:0"
+
+
+def test_upsert_rejects_rule_that_skipped_validation(engine):
+    from notifications.rules import RuleValidationError
+
+    add_rule(engine, "r", "queue_sla", queues=["billing"])
+    with pytest.raises(RuleValidationError):
+        engine.upsert_rule(engine.store.get_rule("r").model_copy(update={"remind_every_min": 1}))
+    assert engine.store.get_rule("r").remind_every_min == 15

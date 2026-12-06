@@ -87,3 +87,25 @@ def test_unknown_param_key_rejected(org):
         validate_rule(Rule(rule_id="r", owner_id="lead_maria", template="queue_sla", scope=Scope(queues=["billing"]), params={"thresold_pct": 50}), org)
     assert exc.value.field == "params"
     assert "thresold_pct" in exc.value.reason
+
+
+def test_validate_rule_rechecks_whole_rule(org):
+    r = validate_rule(Rule(rule_id="r", owner_id="lead_maria", template="queue_sla", scope=Scope(queues=["billing"])), org)
+    with pytest.raises(RuleValidationError) as exc:
+        validate_rule(r.model_copy(update={"remind_every_min": 1}), org)
+    assert exc.value.field == "remind_every_min"
+
+
+@pytest.mark.parametrize("scope", [dict(queues=[]), dict(agents=[]), dict(group="")])
+def test_empty_scope_rejected(scope):
+    with pytest.raises(ValidationError):
+        Scope(**scope)
+
+
+def test_validate_rule_rejects_empty_scope(org):
+    r = Rule(rule_id="r", owner_id="lead_maria", template="agent_adherence", scope=Scope(agents=["a_05"]),
+             params={"min_minutes": 10})
+    bad = r.model_copy(update={"scope": Scope.model_construct(queues=None, agents=[], group=None)})
+    with pytest.raises(RuleValidationError) as exc:
+        validate_rule(bad, org)
+    assert exc.value.field == "scope"

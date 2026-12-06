@@ -1,4 +1,4 @@
-from typing import Any
+from typing import Annotated, Any
 
 from pydantic import BaseModel, Field, ValidationError, model_validator
 
@@ -20,10 +20,13 @@ def load_org(path: str) -> OrgConfig:
         return OrgConfig.model_validate_json(f.read())
 
 
+NonEmptyList = Annotated[list[str], Field(min_length=1)]
+
+
 class Scope(BaseModel):
-    queues: list[str] | None = None
-    agents: list[str] | None = None
-    group: str | None = None
+    queues: NonEmptyList | None = None
+    agents: NonEmptyList | None = None
+    group: Annotated[str, Field(min_length=1)] | None = None
 
     @model_validator(mode="after")
     def _exactly_one(self) -> "Scope":
@@ -50,6 +53,18 @@ class RuleValidationError(ValueError):
 
     def __str__(self) -> str:
         return f"{self.field}: {self.reason}"
+
+
+def parse_rule(data: dict[str, Any]) -> Rule:
+    """Build a Rule from plain data, reporting pydantic errors as a RuleValidationError."""
+    try:
+        return Rule.model_validate(data)
+    except ValidationError as exc:
+        e = exc.errors()[0]
+        loc = e["loc"]
+        rest = ".".join(str(p) for p in loc[1:])
+        raise RuleValidationError(str(loc[0]) if loc else "rule",
+                                  f"{rest}: {e['msg']}" if rest else e["msg"]) from exc
 
 
 def _params_reason(exc: ValidationError) -> str:
@@ -88,6 +103,7 @@ def _check_scope(rule: Rule, org: OrgConfig, kind: str) -> None:
 
 
 def validate_rule(rule: Rule, org: OrgConfig) -> Rule:
+    rule = parse_rule(rule.model_dump())  # model_copy(update=...) skips field validation
     template = REGISTRY.get(rule.template)
     if template is None:
         raise RuleValidationError("template", f"unknown template: {rule.template}")
