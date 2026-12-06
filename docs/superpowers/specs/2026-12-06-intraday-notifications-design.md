@@ -1,6 +1,6 @@
 # Intraday Notification System — Design
 
-Status: draft for review · 2026-12-06 · rev 2 (after feasibility audit and production-patterns research)
+Status: final (implemented) · 2026-12-06 · rev 2 (after feasibility audit and production-patterns research)
 
 Calls marked **(call)** were made by Claude during design and have not been explicitly confirmed; everything else was decided in the brainstorm (`brainstorm.md`) or the review that followed.
 

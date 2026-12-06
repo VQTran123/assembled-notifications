@@ -165,3 +165,25 @@ When you finish a task, append a section **at the end** using this shape. Do not
 - Alarms serialize flat (`customer_id`, `entity_id`, no `key`); datetimes ISO strings. HTML page has no JS; cells escaped.
 **Gotchas for later tasks:** the Starlette `httpx` TestClient deprecation warning is silenced by a narrow `filterwarnings` entry in `pyproject.toml` (no `httpx2` dependency). `serve` prints drained notifications via `ConsoleNotifier`.
 **Test helpers added (where):** `client` fixture in `tests/test_api.py`.
+
+## Final fix wave — whole-branch review findings
+**Built:** fixes for the final review: whole-rule validation, non-empty scopes, plain-English notification details, due-time-ordered timers, duplicate warnings, one API error shape, routing that survives org edits, restart-test precondition, spec status.
+**Public interfaces (exact names/signatures others use):**
+- `rules.parse_rule(data: dict) -> Rule`: pydantic errors → `RuleValidationError(field=<first loc>, reason)`. `validate_rule` calls it first (on `rule.model_dump()`), so a `model_copy(update=...)` rule with e.g. `remind_every_min=1` is rejected. The API's PATCH merges via `parse_rule({**stored.model_dump(), **patch.model_dump(exclude_unset=True)})`; `RulePatch.remind_every_min` has `ge=5`.
+- `Scope.queues` / `Scope.agents` have `min_length=1`; `Scope.group` `min_length=1`.
+- `Template.summarize(params, observed) -> str` (one plain-English line; `""` for empty observed) and `Template.at_open(observed) -> str | None` (headline value for "was X at open"; `None` for agent templates). Helpers `clock(dt)` (HH:MM, or HH:MM:SS when seconds ≠ 0) and `number(x)` in `templates/base.py`.
+- `Notification.detail: str = ""` (persisted in outbox `payload_json`; `observed` kept). `Alarm.opened_observed: dict` (new column `alarms.opened_observed_json`, set on open).
+- `outbox.reason_suffix(n) -> str`; `format_notification(n)` = `[HH:MM:SS] KIND owner · title[ · detail][ reason=…]`.
+- Engine private: `_advance` merges due deadlines and reminders sorted by due time (deadline first on a tie), via `_fire_deadline(rule_id, key, now)` / `_due_reminder(alarm, now, inclusive)`; `_detail(...)` builds the detail at emit time.
+- API: `RequestValidationError` → 422 `{"field": <first loc after "body">, "reason": <msg>}`.
+**Decisions / deviations from the plan:**
+- Detail = `summarize` + ` (as of HH:MM:SS, Nm ago)` for queue templates only (agent values are start times, current by construction) + `; was <at_open> at open` on reminders. Agent templates return `None` from `at_open`, since their opening value (a start time) cannot differ from the current one while the alarm is open.
+- `summarize` takes thresholds from `params` (the rule the notification is titled with), values from `observed`.
+- `_advance` fetches due timers once: a deadline firing at `now` can only open an alarm whose first reminder is after `now`, so nothing new becomes due in the same pass. A reminder whose alarm was resolved earlier in the pass is skipped (re-read with `get_open_alarm`).
+- Duplicates log at WARNING; README now says the replay prints two warnings.
+- `_route` catches errors from `resolve_scope` per rule, logs a WARNING naming the rule, and skips it.
+**Gotchas for later tasks:**
+- Databases created before this wave lack `alarms.opened_observed_json` (`CREATE TABLE IF NOT EXISTS` doesn't migrate them). Delete old `*.db` files and replay again.
+- Replay output is now in due-time order within each advance; the 10:25:00 reminders print before the 10:25:30 open. Emission order across advances is unchanged.
+- The Task 8 gotcha about a trailing `" · "` is gone: empty detail renders no separator.
+**Test helpers added (where):** none (conftest `make_notification` accepts `detail=` through `**overrides`).
