@@ -194,6 +194,11 @@ class SqliteStateStore:
              _iso(alarm.next_reminder_at), _iso(alarm.resolved_at), alarm.resolve_reason,
              _dumps(alarm.last_observed), _iso(alarm.last_observed_at)))
 
+    def count_alarms(self, rule_id: str, key: EntityKey) -> int:
+        return self._conn.execute(
+            "SELECT COUNT(*) FROM alarms WHERE rule_id = ? AND customer_id = ? AND entity_id = ?",
+            (rule_id, key.customer_id, key.entity_id)).fetchone()[0]
+
     def open_alarms_for_rule(self, rule_id: str) -> list[Alarm]:
         rows = self._conn.execute(
             "SELECT * FROM alarms WHERE rule_id = ? AND status = 'open' ORDER BY opened_at, alarm_id",

@@ -157,3 +157,58 @@ def test_rule_failure_rolls_back_its_partial_writes(engine, monkeypatch, caplog)
     assert engine.store.get_open_alarm("a", key) is None
     assert engine.store.get_open_alarm("b", key) is not None
     assert engine.store.get_position("replay")[0] == 1
+
+
+@pytest.mark.parametrize("after, inclusive, expected", [
+    ("09:20:00", False, "09:45:00"),   # before the anchor: first slot
+    ("09:30:00", True, "09:45:00"),    # at the anchor: k >= 1
+    ("09:45:00", False, "09:45:00"),   # strict: a slot at `after` has not passed yet
+    ("09:45:00", True, "10:00:00"),    # inclusive: a slot at `after` has passed
+    ("10:31:00", False, "10:45:00"),
+])
+def test_next_slot(after, inclusive, expected):
+    from datetime import timedelta
+
+    from notifications.engine import _next_slot
+    assert _next_slot(ts("09:30:00"), timedelta(minutes=15), ts(after), inclusive) == ts(expected)
+
+
+def test_long_gap_emits_one_reminder_for_latest_passed_slot(engine):
+    add_rule(engine, "r", "queue_sla", queues=["billing"])
+    engine.handle_event(snapshot(ts("09:30:00"), "billing", 18, 130, 120), 1)
+    n = engine.handle_event(state_change(ts("10:31:00"), "a_1", "available"), 2)
+    assert kinds(n) == [("r", "billing", "reminder", ts("10:30:00"))]
+    for i, t in enumerate(["10:32:00", "10:33:00", "10:45:00"]):
+        assert engine.handle_event(state_change(ts(t), "a_1", "available"), 3 + i) == []
+    n = engine.handle_event(state_change(ts("10:46:00"), "a_1", "available"), 6)
+    assert kinds(n) == [("r", "billing", "reminder", ts("10:45:00"))]
+
+
+def test_finish_inclusive_reminder_schedules_next_slot(engine):
+    add_rule(engine, "r", "queue_sla", queues=["billing"])
+    engine.handle_event(snapshot(ts("09:30:00"), "billing", 18, 130, 120), 1)
+    engine.handle_event(state_change(ts("10:00:00"), "a_1", "available"), 2)
+    assert kinds(engine.finish()) == [("r", "billing", "reminder", ts("10:00:00"))]
+    assert engine.store.list_alarms()[0].next_reminder_at == ts("10:15:00")
+
+
+def test_backdated_open_has_no_reminder_in_same_call(engine):
+    add_rule(engine, "r", "agent_state_duration", agents=["a_11"], params={"state": "on_call", "min_minutes": 45})
+    engine.handle_event(state_change(ts("09:10:00"), "a_11", "on_call"), 1)
+    n = engine.handle_event(state_change(ts("10:20:00"), "a_07", "available"), 2)
+    assert kinds(n) == [("r", "a_11", "opened", ts("09:55:00"))]
+    assert engine.store.list_alarms()[0].next_reminder_at == ts("10:25:00")
+    n = engine.handle_event(state_change(ts("10:26:00"), "a_07", "on_call"), 3)
+    assert kinds(n) == [("r", "a_11", "reminder", ts("10:25:00"))]
+
+
+def test_reopen_with_same_condition_at_creates_new_alarm(engine):
+    from tests.conftest import check
+    add_rule(engine, "r", "agent_adherence", agents=["a_31"], params={"min_minutes": 5})
+    engine.handle_event(check(ts("09:00:00"), "a_31", True, ts("08:50:00")), 1)
+    engine.handle_event(check(ts("09:01:00"), "a_31", False), 2)
+    n = engine.handle_event(check(ts("09:02:00"), "a_31", True, ts("08:50:00")), 3)
+    assert kinds(n) == [("r", "a_31", "opened", ts("08:55:00"))]
+    alarms = engine.store.list_alarms()
+    assert [(a.alarm_id, a.status) for a in alarms] == [("r:a_31:0", "resolved"), ("r:a_31:1", "open")]
+    assert n[0].alarm_id == "r:a_31:1" and n[0].notification_id == "r:a_31:1:opened:0"

@@ -23,8 +23,9 @@ class Alarm:
     last_observed_at: datetime | None = None
 
 
-def alarm_id_for(rule_id: str, entity_id: str, condition_at: datetime) -> str:
-    return f"{rule_id}:{entity_id}:{condition_at.isoformat()}"
+def alarm_id_for(rule_id: str, entity_id: str, seq: int) -> str:
+    """`seq` = alarms already stored for (rule, entity): unique per lifecycle, deterministic on replay."""
+    return f"{rule_id}:{entity_id}:{seq}"
 
 
 @dataclass

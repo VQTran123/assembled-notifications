@@ -15,6 +15,15 @@ from notifications.templates import REGISTRY, Evaluation, Template
 log = logging.getLogger("notifications.engine")
 
 
+def _next_slot(anchor: datetime, remind: timedelta, after: datetime, inclusive: bool) -> datetime:
+    """First reminder slot `anchor + k*remind` (k >= 1) not yet passed at `after`.
+    A slot has passed if it is before `after`, or at it when `inclusive`."""
+    k = (after - anchor) // remind
+    if inclusive or anchor + k * remind < after:
+        k += 1
+    return anchor + max(k, 1) * remind
+
+
 class Engine:
     def __init__(self, store: SqliteStateStore, org: OrgConfig,
                  templates: Mapping[str, Template] = REGISTRY, source_id: str = "replay"):
@@ -112,14 +121,16 @@ class Engine:
                 log.warning("alarm %s has no rule %s; reminder skipped", alarm.alarm_id, alarm.rule_id)
                 continue
             with self._isolated(rule.rule_id, alarm.key.entity_id):
-                self._fire_reminder(rule, alarm, now)
+                self._fire_reminder(rule, alarm, now, inclusive)
 
-    def _fire_reminder(self, rule: Rule, alarm: Alarm, now: datetime) -> None:
-        due = alarm.next_reminder_at
-        alarm.last_notified_at = due
-        alarm.next_reminder_at = due + timedelta(minutes=rule.remind_every_min)
+    def _fire_reminder(self, rule: Rule, alarm: Alarm, now: datetime, inclusive: bool) -> None:
+        """One reminder for the latest passed slot, however many passed; then the next unpassed slot."""
+        remind = timedelta(minutes=rule.remind_every_min)
+        alarm.next_reminder_at = _next_slot(alarm.condition_at, remind, now, inclusive)
+        alarm.last_notified_at = alarm.next_reminder_at - remind
         self.store.put_alarm(alarm)
-        self._emit(rule, alarm, "reminder", due, alarm.last_observed, alarm.last_observed_at, now)
+        self._emit(rule, alarm, "reminder", alarm.last_notified_at, alarm.last_observed,
+                   alarm.last_observed_at, now)
 
     # lifecycle
     def _apply(self, rule: Rule, entity: EntityState, ev: Evaluation, now: datetime) -> None:
@@ -139,12 +150,14 @@ class Engine:
 
     def _open(self, rule: Rule, entity: EntityState, ev: Evaluation, now: datetime) -> None:
         condition_at = ev.condition_at or now
+        remind = timedelta(minutes=rule.remind_every_min)
         self.store.clear_deadline(rule.rule_id, entity.key)
+        seq = self.store.count_alarms(rule.rule_id, entity.key)
         alarm = Alarm(
-            alarm_id=alarm_id_for(rule.rule_id, entity.key.entity_id, condition_at),
+            alarm_id=alarm_id_for(rule.rule_id, entity.key.entity_id, seq),
             rule_id=rule.rule_id, owner_id=rule.owner_id, key=entity.key, status="open",
             condition_at=condition_at, opened_at=now, last_notified_at=condition_at,
-            next_reminder_at=condition_at + timedelta(minutes=rule.remind_every_min),
+            next_reminder_at=_next_slot(condition_at, remind, now, inclusive=True),
             last_observed=ev.observed, last_observed_at=ev.observed_at)
         self.store.put_alarm(alarm)
         self._emit(rule, alarm, "opened", condition_at, ev.observed, ev.observed_at, now)

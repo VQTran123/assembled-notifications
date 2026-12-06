@@ -45,7 +45,7 @@ def org():
     )
 
 
-def make_alarm(rule_id, entity_id, condition_hhmmss, **overrides):
+def make_alarm(rule_id, entity_id, condition_hhmmss, seq=0, **overrides):
     from datetime import timedelta
 
     from notifications.alarms import Alarm, alarm_id_for
@@ -53,7 +53,7 @@ def make_alarm(rule_id, entity_id, condition_hhmmss, **overrides):
 
     condition_at = ts(condition_hhmmss)
     fields = dict(
-        alarm_id=alarm_id_for(rule_id, entity_id, condition_at), rule_id=rule_id, owner_id="lead_maria",
+        alarm_id=alarm_id_for(rule_id, entity_id, seq), rule_id=rule_id, owner_id="lead_maria",
         key=EntityKey(DEFAULT_CUSTOMER, entity_id), status="open", condition_at=condition_at,
         opened_at=condition_at, last_notified_at=condition_at,
         next_reminder_at=condition_at + timedelta(minutes=15))

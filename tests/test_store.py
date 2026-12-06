@@ -51,7 +51,7 @@ def test_mark_processed_duplicate(store):
 def test_one_open_alarm_per_rule_entity(store):
     store.put_alarm(make_alarm("r", "billing", "09:30:00"))
     with pytest.raises(sqlite3.IntegrityError):
-        store.put_alarm(make_alarm("r", "billing", "09:40:00"))
+        store.put_alarm(make_alarm("r", "billing", "09:40:00", seq=1))
     assert len(store.list_alarms()) == 1
 
 
@@ -61,7 +61,7 @@ def test_put_alarm_upserts_and_allows_reopen_after_resolve(store):
     a.status, a.resolved_at, a.resolve_reason, a.next_reminder_at = "resolved", ts("10:00:00"), "ok", None
     store.put_alarm(a)
     assert store.get_open_alarm("r", a.key) is None
-    store.put_alarm(make_alarm("r", "billing", "10:10:00"))
+    store.put_alarm(make_alarm("r", "billing", "10:10:00", seq=1))
     assert store.get_open_alarm("r", a.key).condition_at == ts("10:10:00")
     assert store.get_open_alarm("r", a.key) is not None
     assert [x.status for x in store.list_alarms()] == ["resolved", "open"]
@@ -170,3 +170,15 @@ def test_savepoint_rolls_back_only_its_own_writes(store):
     assert store.mark_processed("outer") is False
     assert store.mark_processed("kept") is False
     assert store.mark_processed("inner") is True
+
+
+def test_count_alarms_per_rule_and_entity(store):
+    key = EntityKey(DEFAULT_CUSTOMER, "billing")
+    assert store.count_alarms("r", key) == 0
+    a = make_alarm("r", "billing", "09:30:00", status="resolved")
+    store.put_alarm(a)
+    store.put_alarm(make_alarm("r", "billing", "09:30:00", seq=1))
+    store.put_alarm(make_alarm("other", "billing", "09:30:00"))
+    store.put_alarm(make_alarm("r", "vip", "09:30:00"))
+    assert store.count_alarms("r", key) == 2
+    assert a.alarm_id == "r:billing:0"

@@ -77,8 +77,8 @@ When you finish a task, append a section **at the end** using this shape. Do not
 ## Task 5 — Alarm records and SQLite store
 **Built:** `notifications.alarms` (`Alarm`, `Notification` dataclasses, id helpers) and `notifications.store.SqliteStateStore` (schema per spec §12, one `isolation_level=None` connection).
 **Public interfaces (exact names/signatures others use):**
-- `Alarm`, `Notification`, `alarm_id_for(rule_id, entity_id, condition_at)`, `notification_id_for(alarm_id, kind, seq)`.
-- `SqliteStateStore(path)`: `transaction()`, `mark_processed`, `get_entity/put_entity/list_entities(kind)`, `put_rule/get_rule/list_rules(owner_id=None, enabled_only=False)/delete_rule`, `get_open_alarm/put_alarm/open_alarms_for_rule/list_alarms(owner_id=None, status=None)/due_reminders(now, inclusive)`, `set_deadline/clear_deadline/clear_deadlines_for_rule/due_deadlines(now, inclusive)`, `add_notification/count_notifications/unsent_notifications/mark_sent/list_notifications(owner_id=None, limit=200)`, `get_position/set_position`.
+- `Alarm`, `Notification`, `alarm_id_for(rule_id, entity_id, seq)` → `"{rule_id}:{entity_id}:{seq}"` where `seq = store.count_alarms(rule_id, key)` (changed in Task 6 fix round 1; was `condition_at`, which collided on reopen), `notification_id_for(alarm_id, kind, seq)`.
+- `SqliteStateStore(path)`: `transaction()`, `mark_processed`, `get_entity/put_entity/list_entities(kind)`, `put_rule/get_rule/list_rules(owner_id=None, enabled_only=False)/delete_rule`, `get_open_alarm/put_alarm/count_alarms(rule_id, key)/open_alarms_for_rule/list_alarms(owner_id=None, status=None)/due_reminders(now, inclusive)`, `set_deadline/clear_deadline/clear_deadlines_for_rule/due_deadlines(now, inclusive)`, `add_notification/count_notifications/unsent_notifications/mark_sent/list_notifications(owner_id=None, limit=200)`, `get_position/set_position`.
 **Decisions / deviations from the plan:**
 - `rules` table stores the whole `Rule` as `rule_json` plus indexed `owner_id`/`enabled` (not the spec's split columns); controller ruling.
 - Datetimes inside JSON dict fields (entity `fields`, `last_ts_by_type`, `observed`, `last_observed`) are encoded as `{"__dt__": iso}` and decoded back to aware datetimes. Column datetimes are `isoformat()` strings.
@@ -100,9 +100,11 @@ When you finish a task, append a section **at the end** using this shape. Do not
 - `now` for event-driven evaluation is the watermark; timers fired by `_advance(event.ts)` use `event.ts` as `now`/`emitted_at`.
 - Resolve notifications carry `reason="cleared"`; `condition_at` = clearing evaluation's `condition_at` or `now`.
 - If the transaction raises, the in-memory watermark is restored.
-- Reminders fire once per `_advance` per alarm (`next_reminder_at = due + remind`); if an event gap spans several reminder intervals, the remaining ones catch up on later events rather than bursting.
+- Reminder slots are `condition_at + k*remind` (k >= 1), via pure helper `_next_slot(anchor, remind, after, inclusive)` in `engine.py`. On open, `next_reminder_at` = first slot strictly after `opened_at` (so a backdated open, e.g. a deadline fired late, gets no reminder in the same call). When reminders are due on a pass, exactly ONE reminder is emitted with `condition_at` = latest passed slot (= `last_notified_at`), and `next_reminder_at` = first slot not yet passed under the same strict/inclusive rule. A long event gap never produces a burst of stale reminders.
+- `_fire_reminder(rule, alarm, now, inclusive)`.
 **Gotchas for later tasks:**
 - Params come from `params_model(rule)`, which reads the global `REGISTRY`; a custom `templates=` mapping must use names also in `REGISTRY` (tests use `monkeypatch.setitem(REGISTRY, ...)`).
-- `alarm_id` is `rule:entity:condition_at`; an alarm that resolves and reopens with the same `condition_at` (two same-ts events) would reuse the id and overwrite the resolved row.
+- Alarm ids are `rule:entity:n` (n = alarms already stored for that rule/entity), so each open → resolve lifecycle has its own row; a reopen never revives a resolved row. Task 7 should keep this (deleting alarm rows would make ids repeat).
+- Task 7: if an edit changes `remind_every_min`, slots re-anchor on `condition_at` with the new interval; recompute `next_reminder_at` with `_next_slot(alarm.condition_at, remind, now, inclusive=True)` (or as the Task 7 brief says) and note the choice.
 - `_advance` skips due deadlines whose rule is missing/disabled (and clears them); reminders for an alarm whose rule row is gone are logged and skipped (Task 7 closes alarms on delete).
 **Test helpers added (where):** `tests/conftest.py`: `engine` fixture (`Engine` over `:memory:` with `org`), `add_rule(engine, rule_id, template, *, queues=None, agents=None, group=None, params=None, owner="lead_maria", remind_every_min=15)` (stores via `put_rule(validate_rule(...))`, returns `[]`; Task 7 switches to `engine.upsert_rule`), `kinds(notifs)`.
