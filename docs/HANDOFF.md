@@ -45,3 +45,19 @@ When you finish a task, append a section **at the end** using this shape. Do not
 **Decisions / deviations from the plan:** added `UtcDatetime` (AfterValidator `.astimezone(utc)`) for `ts` / `violation_started_at` per controller ruling. `apply_event` does not itself check staleness; callers use `is_stale`. `is_stale` is False when no prior event of that type exists.
 **Gotchas for later tasks:** `state_since` is only set by state changes. `violation_start` field is None when not in violation.
 **Test helpers added (where):** `tests/conftest.py`: `ts(hhmmss)`, `snapshot`, `state_change`, `check` (unique auto `event_id`s, defaults for unused required fields). Import as `from tests.conftest import ...`.
+
+## Task 3 — Rule templates
+**Built:** `notifications.templates` package: `Evaluation`, `NO_OPINION`, `Template` protocol, four templates, params models, `REGISTRY`.
+**Public interfaces (exact names/signatures others use):**
+- `from notifications.templates import REGISTRY, NO_OPINION, Evaluation, Template, QueueSlaParams, QueueBacklogParams, AdherenceParams, StateDurationParams`.
+- `Template.evaluate(params, entity, now) -> Evaluation`; `Template.describe(params, entity_id) -> str`; attrs `name, params_schema, entity_kind, watches`.
+- `Evaluation(open, clear, condition_at, deadline, observed, observed_at)` frozen; `observed` uses `default_factory=dict`.
+- `QueueSlaParams(threshold_pct).model_dump() == {"threshold_pct": 80, "clear_pct": 70}`; `QueueBacklogParams(max_waiting=20).clear_at == 15`.
+**Decisions / deviations from the plan:**
+- Derived defaults: `clear_pct = max(0, threshold_pct-10)`, `clear_at = max(0, max_waiting-5)`; cross-field `clear < open` raises `ValidationError`. Both fields are `int | None` in the schema, filled by an after-validator.
+- SLA: open if `wait*100 >= sla*threshold_pct`, clear if `wait*100 < sla*clear_pct`. Backlog: open if `tickets > max_waiting`, clear if `tickets <= clear_at`.
+- `AdherenceParams.min_minutes` and `StateDurationParams.min_minutes` must be > 0.
+- Agent `observed_at` is the last ts of `adherence_check` / `agent_state_change`; adherence clear case has no `condition_at`.
+- `watches`: queue templates `{"queue_snapshot"}`, adherence `{"adherence_check"}`, state duration `{"agent_state_change"}`.
+**Gotchas for later tasks:** observed keys: `longest_wait_sec, sla_target_sec, threshold_pct, clear_pct` / `tickets_waiting, max_waiting, clear_at` / `violation_start, min_minutes` / `current_state, state_since, state, min_minutes`. Unknown current state (no state change yet) is `NO_OPINION`.
+**Test helpers added (where):** `tests/test_templates.py` local: `queue`, `queue_tix`, `agent_violating`, `agent_in`, `agent_unknown` (built via `new_entity`/`apply_event`).

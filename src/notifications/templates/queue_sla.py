@@ -1,0 +1,42 @@
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, model_validator
+
+from notifications.entity import EntityState, observed_at
+from notifications.templates.base import NO_OPINION, Evaluation
+
+
+class QueueSlaParams(BaseModel):
+    threshold_pct: int
+    clear_pct: int | None = None
+
+    @model_validator(mode="after")
+    def _derive_and_check(self) -> "QueueSlaParams":
+        if self.clear_pct is None:
+            self.clear_pct = max(0, self.threshold_pct - 10)
+        if self.clear_pct < 0 or self.clear_pct >= self.threshold_pct:
+            raise ValueError("clear_pct must be >= 0 and < threshold_pct")
+        return self
+
+
+class QueueSlaTemplate:
+    name = "queue_sla"
+    params_schema = QueueSlaParams
+    entity_kind: Literal["queue", "agent"] = "queue"
+    watches = frozenset({"queue_snapshot"})
+
+    def evaluate(self, params: QueueSlaParams, entity: EntityState, now: datetime) -> Evaluation:
+        at = observed_at(entity, "queue_snapshot")
+        if at is None:
+            return NO_OPINION
+        wait = entity.fields["longest_wait_sec"]
+        sla = entity.fields["sla_target_sec"]
+        observed = {"longest_wait_sec": wait, "sla_target_sec": sla,
+                    "threshold_pct": params.threshold_pct, "clear_pct": params.clear_pct}
+        return Evaluation(open=wait * 100 >= sla * params.threshold_pct,
+                          clear=wait * 100 < sla * params.clear_pct,
+                          condition_at=at, observed=observed, observed_at=at)
+
+    def describe(self, params: QueueSlaParams, entity_id: str) -> str:
+        return f"{entity_id} SLA ≥ {params.threshold_pct}%"
