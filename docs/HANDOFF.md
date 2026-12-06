@@ -125,3 +125,13 @@ When you finish a task, append a section **at the end** using this shape. Do not
 - Reminder cadence after an interval change can skip already-passed slots under the new interval (no burst), consistent with `_fire_reminder`.
 - `SqliteStateStore` has no `close()`; with `-W error` a `ResourceWarning` for a GC'd in-memory connection can surface (nondeterministic, not seen in a normal run).
 **Test helpers added (where):** `tests/conftest.py` `add_rule` now calls `engine.upsert_rule(...)` and returns its notifications.
+
+## Task 8 — Outbox drain and console notifier
+**Built:** `notifications.outbox`: `Notifier` protocol, `ConsoleNotifier`, `format_notification`, `drain`.
+**Public interfaces (exact names/signatures others use):**
+- `Notifier.send(n, text) -> None`; `ConsoleNotifier(log_path: str | None = None)` prints `text` (flushed) and appends `text + "\n"` to `log_path` if given.
+- `format_notification(n) -> str`: `[HH:MM:SS] {KIND:<8} {owner_id} · {title} · {detail}`; time is `condition_at`; detail is `k=v` pairs (insertion order, `", "`-joined; datetimes as `HH:MM:SS`); ` (as of HH:MM:SS, {age}m ago)` when `observed_at` is set; ` reason=…` on resolved/closed when reason is set and not `cleared`.
+- `drain(store, notifier) -> int`: sorts unsent by `(emitted_at, notification_id)`, sends then `mark_sent(id, n.emitted_at)` one by one; if `send` raises, drain stops and re-raises (earlier ones stay marked; the failed one is resent next drain).
+**Decisions / deviations from the plan:** no wrapping transaction around drain (send-then-mark per item, at-least-once).
+**Gotchas for later tasks:** an empty `observed` with no `observed_at` leaves a trailing `" · "` in the line.
+**Test helpers added (where):** `tests/conftest.py`: `make_notification(**overrides)` (unique ids), `FakeNotifier(sent)` appending `(n, text)`; `tests/test_outbox.py` local `store` fixture.

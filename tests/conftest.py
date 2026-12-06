@@ -81,3 +81,25 @@ def add_rule(engine, rule_id, template, *, queues=None, agents=None, group=None,
 
 def kinds(notifs):
     return [(n.rule_id, n.entity_id, n.kind, n.condition_at) for n in notifs]
+
+
+_notification_ids = itertools.count(1)
+
+
+def make_notification(**overrides):
+    from notifications.alarms import Notification
+
+    fields = dict(
+        notification_id=f"n_{next(_notification_ids)}", alarm_id="r:billing:0", owner_id="lead_maria",
+        rule_id="r", entity_id="billing", kind="opened", title="billing SLA ≥ 100%", observed={},
+        observed_at=None, condition_at=ts("09:30:00"), emitted_at=ts("09:30:00"))
+    fields.update(overrides)
+    return Notification(**fields)
+
+
+class FakeNotifier:
+    def __init__(self, sent: list):
+        self.sent = sent
+
+    def send(self, n, text):
+        self.sent.append((n, text))
