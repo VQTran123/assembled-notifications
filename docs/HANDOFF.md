@@ -163,5 +163,5 @@ When you finish a task, append a section **at the end** using this shape. Do not
 - `SqliteStateStore` connection opens with `check_same_thread=False`; the app serializes all store/engine access with one `threading.Lock` (sync endpoints run in a threadpool).
 - PATCH uses `RulePatch` (all-optional, `extra="forbid"` → 422), merged onto the stored rule, then `engine.upsert_rule`. `RuleValidationError` → 422 `{"field","reason"}`; unknown rule 404; duplicate POST 409.
 - Alarms serialize flat (`customer_id`, `entity_id`, no `key`); datetimes ISO strings. HTML page has no JS; cells escaped.
-**Gotchas for later tasks:** TestClient emits a Starlette `httpx` deprecation warning from the library (not our code). `serve` prints drained notifications via `ConsoleNotifier`.
+**Gotchas for later tasks:** the Starlette `httpx` TestClient deprecation warning is silenced by a narrow `filterwarnings` entry in `pyproject.toml` (no `httpx2` dependency). `serve` prints drained notifications via `ConsoleNotifier`.
 **Test helpers added (where):** `client` fixture in `tests/test_api.py`.
