@@ -105,3 +105,15 @@ def test_notifications_carry_detail_and_observed(client):
 def test_index_page_shows_plain_detail(client):
     text = client.get("/").text
     assert "<td>on_call since 09:25</td>" in text and "longest_wait_sec" not in text
+
+
+def test_body_validation_error_has_field_and_reason(client):
+    r = client.post("/rules", json={"rule_id": "r_x", "owner_id": "lead_maria", "template": "queue_backlog",
+                                    "scope": {"queues": ["vip"]}, "remind_every_min": "soon"})
+    assert r.status_code == 422
+    assert set(r.json()) == {"field", "reason"} and r.json()["field"] == "remind_every_min"
+
+
+def test_patch_remind_error_names_field(client):
+    r = client.patch("/rules/r_team_long_call", json={"remind_every_min": 1})
+    assert r.json()["field"] == "remind_every_min" and "5" in r.json()["reason"]

@@ -5,6 +5,7 @@ import threading
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
@@ -66,6 +67,14 @@ def create_app(store: SqliteStateStore, org: OrgConfig, notifier: Notifier) -> F
     @app.exception_handler(RuleValidationError)
     def _invalid(_: Request, exc: RuleValidationError) -> JSONResponse:
         return JSONResponse(status_code=422, content={"field": exc.field, "reason": exc.reason})
+
+    @app.exception_handler(RequestValidationError)
+    def _invalid_request(_: Request, exc: RequestValidationError) -> JSONResponse:
+        """Same {"field", "reason"} shape as rule validation; field is the first loc after "body"."""
+        err = exc.errors()[0]
+        loc = [str(p) for p in err["loc"]]
+        field = loc[1] if len(loc) > 1 else (loc[0] if loc else "body")
+        return JSONResponse(status_code=422, content={"field": field, "reason": err["msg"]})
 
     def _get_rule(rule_id: str) -> Rule:
         rule = store.get_rule(rule_id)
