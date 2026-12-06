@@ -1,0 +1,9 @@
+{
+  "queues": ["billing", "tier_2", "vip"],
+  "groups": {
+    "team_maria": {
+      "lead_id": "lead_maria",
+      "agent_ids": ["a_05", "a_07", "a_11", "a_19", "a_23", "a_31", "a_42", "a_88"]
+    }
+  }
+}

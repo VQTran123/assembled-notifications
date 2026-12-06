@@ -135,3 +135,21 @@ When you finish a task, append a section **at the end** using this shape. Do not
 **Decisions / deviations from the plan:** no wrapping transaction around drain (send-then-mark per item, at-least-once).
 **Gotchas for later tasks:** an empty `observed` with no `observed_at` leaves a trailing `" · "` in the line.
 **Test helpers added (where):** `tests/conftest.py`: `make_notification(**overrides)` (unique ids), `FakeNotifier(sent)` appending `(n, text)`; `tests/test_outbox.py` local `store` fixture.
+
+## Task 9 — Replay, seed config, golden and restart tests
+**Built:** `notifications.replay` (file source + resumable `run_replay`), `python -m notifications replay` CLI, `seed/org.json`, `seed/seed_rules.json`, golden/restart tests.
+**Public interfaces (exact names/signatures others use):**
+- `FileReplaySource(path, start_after)`: iterates `(position, line)`, 1-based, skipping positions `<= start_after`.
+- `load_rules(path) -> list[Rule]` (seed file is a JSON list of `Rule` dicts).
+- `run_replay(events_path, rules_path, org_path, db_path, notifier, stop_after=None) -> SqliteStateStore`; source id `"replay"` (`replay.SOURCE_ID`).
+- CLI: `python -m notifications replay EVENTS --rules R --org O [--db notifications.db] [--stop-after N] [--log PATH]`; `main(argv)` in `__main__.py` with argparse subparsers (`dest="command"`), for Task 10 to add `serve`.
+**Decisions / deviations from the plan:**
+- Seed rules are upserted via `engine.upsert_rule` only when `store.get_rule(id)` is None, so a resumed db keeps edits/pauses. `drain` runs after seeding, after every line, and after `finish()`.
+- `stop_after` counts lines (parsed or skipped) handled in this call; the check happens before reading the next line, so a run whose source is exhausted at exactly N still calls `finish()`.
+- Unparseable lines: `logging.getLogger("notifications.replay").warning("skipping unparseable line %d: ...")` + `engine.skip(position)`.
+- Golden test: the `r_team_adherence`/`a_19` reminder rows are disputed (EXPECTED says 09:55/10:05, engine gives one at 10:00 with a 15-minute cadence) and are split into a strict-xfail test pending a controller ruling; EXPECTED itself is unchanged.
+**Gotchas for later tasks:**
+- Console output is in emission order, not strictly `condition_at` order: a reminder due at a slot fires on the first event strictly after it, so a 10:25:30 open can print before 10:25:00 reminders.
+- Re-running the replay on a finished db delivers nothing (position is at the end, outbox drained).
+- The sample data has one stale vip snapshot (evt_01HXYZ096, logged by the engine) and one duplicate event id (evt_01HXYZ050 on line 95).
+**Test helpers added (where):** none shared; `tests/test_replay_golden.py` local `_replay`, `_golden`.
