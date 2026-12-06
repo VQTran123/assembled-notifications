@@ -8,10 +8,10 @@ Shared catch-up notes for everyone (human or agent) building this system. Read t
 
 ## How to add an entry
 
-When you finish a task, append a section **at the end** using this shape. Keep it short and factual; it is for the next builder, not a report to a manager.
+When you finish a task, append a section **at the end** using this shape. Do not write your commit SHA into it (amending changes the SHA); `git log` is the source of truth. Keep it short and factual; it is for the next builder, not a report to a manager.
 
 ```
-## Task N — <name>  (commit <sha7>)
+## Task N — <name>
 **Built:** one or two lines.
 **Public interfaces (exact names/signatures others use):** bullets.
 **Decisions / deviations from the plan:** bullets with the reason, or "none".
@@ -28,7 +28,7 @@ When you finish a task, append a section **at the end** using this shape. Keep i
 
 ---
 
-## Task 1 — Project scaffold and event parsing  (commit 9c48b77)
+## Task 1 — Project scaffold and event parsing
 **Built:** `pyproject.toml` (setuptools, src layout), `.gitignore`, `notifications.events` with three pydantic event models and `parse_event`.
 **Public interfaces (exact names/signatures others use):**
 - `QueueSnapshot`, `AgentStateChange`, `AdherenceCheck` (each with `entity_kind` / `entity_id` properties); `Event` discriminated union on `type`.
