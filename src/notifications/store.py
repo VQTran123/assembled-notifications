@@ -71,7 +71,7 @@ def _dt(text: str | None) -> datetime | None:
 
 class SqliteStateStore:
     def __init__(self, path: str):
-        self._conn = sqlite3.connect(path, isolation_level=None)
+        self._conn = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._depth = 0
         self._savepoints = 0

@@ -153,3 +153,15 @@ When you finish a task, append a section **at the end** using this shape. Do not
 - Re-running the replay on a finished db delivers nothing (position is at the end, outbox drained).
 - The sample data has one stale vip snapshot (evt_01HXYZ096, logged by the engine) and one duplicate event id (evt_01HXYZ050 on line 95).
 **Test helpers added (where):** none shared; `tests/test_replay_golden.py` local `_replay`, `_golden`.
+
+## Task 10 — HTTP API, serve command, README
+**Built:** `notifications.api.create_app`, `serve` subcommand, `README.md`, `tests/test_api.py`.
+**Public interfaces (exact names/signatures others use):**
+- `create_app(store, org, notifier) -> FastAPI`; endpoints `POST/GET /rules`, `GET/PATCH/DELETE /rules/{id}`, `GET /alarms`, `GET /notifications`, `GET /` (HTML).
+- CLI: `python -m notifications serve [--db notifications.db] [--org seed/org.json] [--host 127.0.0.1] [--port 8000]`.
+**Decisions / deviations from the plan:**
+- `SqliteStateStore` connection opens with `check_same_thread=False`; the app serializes all store/engine access with one `threading.Lock` (sync endpoints run in a threadpool).
+- PATCH uses `RulePatch` (all-optional, `extra="forbid"` → 422), merged onto the stored rule, then `engine.upsert_rule`. `RuleValidationError` → 422 `{"field","reason"}`; unknown rule 404; duplicate POST 409.
+- Alarms serialize flat (`customer_id`, `entity_id`, no `key`); datetimes ISO strings. HTML page has no JS; cells escaped.
+**Gotchas for later tasks:** TestClient emits a Starlette `httpx` deprecation warning from the library (not our code). `serve` prints drained notifications via `ConsoleNotifier`.
+**Test helpers added (where):** `client` fixture in `tests/test_api.py`.
