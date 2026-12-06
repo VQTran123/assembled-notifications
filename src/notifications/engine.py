@@ -41,7 +41,7 @@ class Engine:
             if self.store.mark_processed(event.event_id):
                 self._process(event)
             else:
-                log.info("duplicate event %s skipped", event.event_id)
+                log.warning("duplicate event %s skipped", event.event_id)
             self.store.set_position(self._source_id, position, self.watermark)
         return self._emitted
 

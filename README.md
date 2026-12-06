@@ -20,7 +20,7 @@ Feed the sample event stream through the engine and print notifications:
     --rules seed/seed_rules.json --org seed/org.json --db demo.db
 ```
 
-Expected: 28 notification lines (plus a warning about one stale snapshot, `evt_01HXYZ096`). Add `--log out.txt` to also append the lines to a file.
+Expected: 28 notification lines, plus two warnings: one duplicate event (`evt_01HXYZ050`, skipped) and one stale snapshot (`evt_01HXYZ096`, dropped). Add `--log out.txt` to also append the lines to a file.
 
 ## Serve the API
 

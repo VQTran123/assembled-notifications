@@ -268,3 +268,12 @@ def test_reminder_skipped_if_alarm_resolved_earlier_in_same_advance(engine, monk
         return due
     monkeypatch.setattr(engine.store, "due_reminders", due_then_resolved)
     assert engine.handle_event(state_change(ts("09:46:00"), "a_1", "available"), 2) == []
+
+
+def test_duplicate_event_logged_at_warning(engine, caplog):
+    ev = state_change(ts("09:10:00"), "a_11", "on_call")
+    engine.handle_event(ev, 1)
+    with caplog.at_level(logging.WARNING, logger="notifications.engine"):
+        engine.handle_event(ev, 2)
+    assert [r.levelno for r in caplog.records if "duplicate" in r.getMessage()] == [logging.WARNING]
+
