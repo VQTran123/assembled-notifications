@@ -1,7 +1,9 @@
+import pytest
 import itertools
 from datetime import datetime
 
 from notifications.events import AdherenceCheck, AgentStateChange, QueueSnapshot
+from notifications.rules import Group, OrgConfig
 
 _ids = itertools.count(1)
 
@@ -29,3 +31,15 @@ def check(t, agent, in_violation, started=None):
                           scheduled_state="available",
                           actual_state="on_call" if in_violation else "available",
                           in_violation=in_violation, violation_started_at=started)
+
+
+@pytest.fixture
+def org():
+    return OrgConfig(
+        queues=["billing", "tier_2", "vip"],
+        groups={
+            "team_maria": Group(lead_id="lead_maria", agent_ids=[
+                "a_05", "a_07", "a_11", "a_19", "a_23", "a_31", "a_42", "a_88"]),
+            "team_sam": Group(lead_id="lead_sam", agent_ids=["a_99"]),
+        },
+    )

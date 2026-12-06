@@ -62,3 +62,13 @@ When you finish a task, append a section **at the end** using this shape. Do not
 - `watches`: queue templates `{"queue_snapshot"}`, adherence `{"adherence_check"}`, state duration `{"agent_state_change"}`.
 **Gotchas for later tasks:** observed keys: `longest_wait_sec, sla_target_sec, threshold_pct, clear_pct` / `tickets_waiting, max_waiting, clear_at` / adherence open or deadline: `violation_start, min_minutes` (clear: only `in_violation: False`) / `current_state, state_since, state, min_minutes`. Unknown current state (no state change yet) is `NO_OPINION`.
 **Test helpers added (where):** `tests/test_templates.py` local: `queue`, `queue_tix`, `agent_violating`, `agent_in`, `agent_unknown` (built via `new_entity`/`apply_event`).
+
+## Task 4 — Rules and org config
+**Built:** `notifications.rules`: org config, rule/scope models, validation, scope resolution.
+**Public interfaces (exact names/signatures others use):**
+- `Group(lead_id, agent_ids)`, `OrgConfig(queues, groups)`, `load_org(path: str) -> OrgConfig` (JSON in `OrgConfig` shape), `Scope(queues|agents|group)`, `Rule(rule_id, owner_id, template, scope, params={}, remind_every_min=15 (>=5), enabled=True)`.
+- `RuleValidationError(field, reason)`; `str()` is `"<field>: <reason>"`.
+- `validate_rule(rule, org) -> Rule` (copy, `params` = params model `model_dump()`); `resolve_scope(rule, org) -> set[str]`; `params_model(rule) -> BaseModel`.
+**Decisions / deviations from the plan:** validation order template -> params -> scope. Queue templates need a `queues` scope; agent templates accept `agents` or `group` only. Params reason is `"<field>: <msg>; ..."` from the pydantic errors. `Scope` with none or more than one field set raises `ValidationError`.
+**Gotchas for later tasks:** `validate_rule` does not check `owner_id` otherwise; `resolve_scope` / `params_model` assume an already-validated rule (unknown template/group raises `KeyError`).
+**Test helpers added (where):** `tests/conftest.py`: `org` fixture (queues billing/tier_2/vip; `team_maria`/`lead_maria` with 8 agents, `team_sam`/`lead_sam` with `a_99`).
