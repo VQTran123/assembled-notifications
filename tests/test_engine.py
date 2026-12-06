@@ -238,3 +238,33 @@ def test_detail_opened_and_resolved_texts(engine):
     assert r.kind == "resolved" and r.detail == "now available"
     [alarm] = [x for x in engine.store.list_alarms() if x.rule_id == "q"]
     assert alarm.opened_observed["tickets_waiting"] == 22
+
+
+@pytest.mark.parametrize("a07_since,expected", [
+    # reminder due 10:10 before a_07's deadline 10:11
+    ("09:26:00", [("r", "a_11", "reminder", ts("10:10:00")), ("r", "a_07", "opened", ts("10:11:00"))]),
+    # tie at 10:10: the deadline fires first
+    ("09:25:00", [("r", "a_07", "opened", ts("10:10:00")), ("r", "a_11", "reminder", ts("10:10:00"))]),
+])
+def test_timers_fire_in_due_time_order(engine, a07_since, expected):
+    add_rule(engine, "r", "agent_state_duration", agents=["a_11", "a_07"],
+             params={"state": "on_call", "min_minutes": 45})
+    engine.handle_event(state_change(ts("09:10:00"), "a_11", "on_call"), 1)
+    engine.handle_event(state_change(ts(a07_since), "a_07", "on_call"), 2)
+    engine.handle_event(state_change(ts("09:56:00"), "a_05", "available"), 3)  # a_11 opens at 09:55
+    assert kinds(engine.handle_event(state_change(ts("10:12:00"), "a_05", "on_call"), 4)) == expected
+
+
+def test_reminder_skipped_if_alarm_resolved_earlier_in_same_advance(engine, monkeypatch):
+    add_rule(engine, "r", "queue_sla", queues=["billing"])
+    engine.handle_event(snapshot(ts("09:30:00"), "billing", 18, 130, 120), 1)
+    [alarm] = engine.store.list_alarms(status="open")
+    real = engine.store.due_reminders
+
+    def due_then_resolved(now, inclusive):
+        due = real(now, inclusive)
+        alarm.status = "resolved"
+        engine.store.put_alarm(alarm)  # as if an earlier timer in this advance resolved it
+        return due
+    monkeypatch.setattr(engine.store, "due_reminders", due_then_resolved)
+    assert engine.handle_event(state_change(ts("09:46:00"), "a_1", "available"), 2) == []

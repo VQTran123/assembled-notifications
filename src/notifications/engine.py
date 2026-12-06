@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 from typing import Any, Iterator, Mapping
 
 from notifications.alarms import Alarm, Notification, alarm_id_for, notification_id_for
-from notifications.entity import EntityState, apply_event, is_stale, new_entity
+from notifications.entity import EntityKey, EntityState, apply_event, is_stale, new_entity
 from notifications.events import Event
 from notifications.rules import OrgConfig, Rule, params_model, resolve_scope, validate_rule
 from notifications.store import SqliteStateStore
@@ -172,21 +172,35 @@ class Engine:
 
     # timers
     def _advance(self, now: datetime, inclusive: bool) -> None:
-        """Fire deadlines, then reminders, due before `now` (or at it, if inclusive)."""
-        for rule_id, key, _due in self.store.due_deadlines(now, inclusive):
-            self.store.clear_deadline(rule_id, key)
-            rule = self.store.get_rule(rule_id)
-            entity = self.store.get_entity(key)
-            if rule is None or not rule.enabled or entity is None:
-                continue
-            self._evaluate_rule(rule, entity, now)
-        for alarm in self.store.due_reminders(now, inclusive):
-            rule = self.store.get_rule(alarm.rule_id)
-            if rule is None:
-                log.warning("alarm %s has no rule %s; reminder skipped", alarm.alarm_id, alarm.rule_id)
-                continue
-            with self._isolated(rule.rule_id, alarm.key.entity_id):
-                self._fire_reminder(rule, alarm, now, inclusive)
+        """Fire deadlines and reminders due before `now` (or at it, if inclusive), merged in due-time
+        order with deadlines first on a tie. Timers created while firing are never due in this pass
+        (an open at `now` schedules its first reminder after `now`), so one fetch is enough."""
+        timers = [(due, 0, (rule_id, key)) for rule_id, key, due in self.store.due_deadlines(now, inclusive)]
+        timers += [(a.next_reminder_at, 1, a) for a in self.store.due_reminders(now, inclusive)]
+        for _due, kind, item in sorted(timers, key=lambda t: t[:2]):  # stable: store order within a tie
+            if kind == 0:
+                self._fire_deadline(*item, now)
+            else:
+                self._due_reminder(item, now, inclusive)
+
+    def _fire_deadline(self, rule_id: str, key: EntityKey, now: datetime) -> None:
+        self.store.clear_deadline(rule_id, key)
+        rule = self.store.get_rule(rule_id)
+        entity = self.store.get_entity(key)
+        if rule is None or not rule.enabled or entity is None:
+            return
+        self._evaluate_rule(rule, entity, now)
+
+    def _due_reminder(self, alarm: Alarm, now: datetime, inclusive: bool) -> None:
+        current = self.store.get_open_alarm(alarm.rule_id, alarm.key)
+        if current is None or current.alarm_id != alarm.alarm_id:
+            return  # resolved by an earlier timer in this pass
+        rule = self.store.get_rule(alarm.rule_id)
+        if rule is None:
+            log.warning("alarm %s has no rule %s; reminder skipped", alarm.alarm_id, alarm.rule_id)
+            return
+        with self._isolated(rule.rule_id, alarm.key.entity_id):
+            self._fire_reminder(rule, current, now, inclusive)
 
     def _fire_reminder(self, rule: Rule, alarm: Alarm, now: datetime, inclusive: bool) -> None:
         """One reminder for the latest passed slot, however many passed; then the next unpassed slot."""
