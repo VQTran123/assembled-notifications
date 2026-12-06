@@ -25,3 +25,11 @@ def test_null_forecast_is_accepted():  # evt_01HXYZ068
 def test_malformed_lines_raise_parse_error(line):
     with pytest.raises(EventParseError):
         parse_event(line)
+
+
+def test_non_utc_offsets_are_normalized_to_utc():
+    from datetime import timedelta
+    e = parse_event('{"event_id":"e3","ts":"2026-05-26T12:00:00+02:00","type":"adherence_check","agent_id":"a_1","scheduled_state":"available","actual_state":"on_call","in_violation":true,"violation_started_at":"2026-05-26T11:30:00+02:00"}')
+    assert e.ts.isoformat() == "2026-05-26T10:00:00+00:00"
+    assert e.violation_started_at.isoformat() == "2026-05-26T09:30:00+00:00"
+    assert e.ts.utcoffset() == timedelta(0)

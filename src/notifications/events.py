@@ -1,13 +1,17 @@
 """Event models and line parsing for the contact-center event stream."""
 import json
+from datetime import timezone
 from typing import Annotated, Literal
 
-from pydantic import AwareDatetime, BaseModel, Field, TypeAdapter, ValidationError
+from pydantic import AfterValidator, AwareDatetime, BaseModel, Field, TypeAdapter, ValidationError
+
+
+UtcDatetime = Annotated[AwareDatetime, AfterValidator(lambda d: d.astimezone(timezone.utc))]
 
 
 class QueueSnapshot(BaseModel):
     event_id: str
-    ts: AwareDatetime
+    ts: UtcDatetime
     type: Literal["queue_snapshot"]
     queue_id: str
     tickets_waiting: int
@@ -29,7 +33,7 @@ class QueueSnapshot(BaseModel):
 
 class AgentStateChange(BaseModel):
     event_id: str
-    ts: AwareDatetime
+    ts: UtcDatetime
     type: Literal["agent_state_change"]
     agent_id: str
     queue_ids: list[str] | None = None
@@ -48,14 +52,14 @@ class AgentStateChange(BaseModel):
 
 class AdherenceCheck(BaseModel):
     event_id: str
-    ts: AwareDatetime
+    ts: UtcDatetime
     type: Literal["adherence_check"]
     agent_id: str
     queue_ids: list[str] | None = None
     scheduled_state: str
     actual_state: str
     in_violation: bool
-    violation_started_at: AwareDatetime | None = None
+    violation_started_at: UtcDatetime | None = None
 
     @property
     def entity_kind(self) -> Literal["queue", "agent"]:

@@ -34,5 +34,14 @@ When you finish a task, append a section **at the end** using this shape. Do not
 - `QueueSnapshot`, `AgentStateChange`, `AdherenceCheck` (each with `entity_kind` / `entity_id` properties); `Event` discriminated union on `type`.
 - `EventParseError(ValueError)`; `parse_event(line: str) -> Event`.
 **Decisions / deviations from the plan:** `ts` and `violation_started_at` typed `AwareDatetime` (pydantic), so naive timestamps are rejected as parse errors; enforces the all-UTC-aware constraint.
-**Gotchas for later tasks:** parsed `ts` keeps the offset given in input (`Z` gives UTC); non-UTC offsets are not normalized. Tests open `events.jsonl` relative to the repo root (run pytest from there).
+**Gotchas for later tasks:** parsed `ts` and `violation_started_at` are normalized to UTC (`UtcDatetime` in `events.py`), so ISO strings compare correctly as text. Tests open `events.jsonl` relative to the repo root (run pytest from there).
 **Test helpers added (where):** none.
+
+## Task 2 — Entity state
+**Built:** `notifications.entity` (per-queue/agent state, staleness, violation-start rule); UTC normalization of event datetimes in `events.py`.
+**Public interfaces (exact names/signatures others use):**
+- `DEFAULT_CUSTOMER = "default"`, `EntityKey(customer_id, entity_id)`, `EntityState` dataclass (`key, kind, fields, state_since, violation_first_seen, last_ts_by_type`).
+- `new_entity(event)`, `is_stale(entity, event)`, `apply_event(entity, event) -> EntityState` (returns a copy, never mutates input), `observed_at(entity, event_type)`.
+**Decisions / deviations from the plan:** added `UtcDatetime` (AfterValidator `.astimezone(utc)`) for `ts` / `violation_started_at` per controller ruling. `apply_event` does not itself check staleness; callers use `is_stale`. `is_stale` is False when no prior event of that type exists.
+**Gotchas for later tasks:** `state_since` is only set by state changes. `violation_start` field is None when not in violation.
+**Test helpers added (where):** `tests/conftest.py`: `ts(hhmmss)`, `snapshot`, `state_change`, `check` (unique auto `event_id`s, defaults for unused required fields). Import as `from tests.conftest import ...`.
