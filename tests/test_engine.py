@@ -277,3 +277,15 @@ def test_duplicate_event_logged_at_warning(engine, caplog):
         engine.handle_event(ev, 2)
     assert [r.levelno for r in caplog.records if "duplicate" in r.getMessage()] == [logging.WARNING]
 
+
+def test_rule_with_removed_group_is_skipped_not_fatal(engine, caplog):
+    from notifications.rules import Rule, Scope
+
+    add_rule(engine, "ok", "agent_state_duration", agents=["a_11"], params={"state": "on_call", "min_minutes": 45})
+    engine.store.put_rule(Rule(rule_id="gone", owner_id="lead_maria", template="agent_state_duration",
+                               scope=Scope(group="team_removed"), params={"state": "on_call", "min_minutes": 45}))
+    with caplog.at_level(logging.WARNING, logger="notifications.engine"):
+        engine.handle_event(state_change(ts("09:10:00"), "a_11", "on_call"), 1)
+        out = engine.handle_event(state_change(ts("09:56:00"), "a_11", "on_call"), 2)
+    assert kinds(out) == [("ok", "a_11", "opened", ts("09:55:00"))]
+    assert any(r.levelno == logging.WARNING and "gone" in r.getMessage() for r in caplog.records)

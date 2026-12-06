@@ -148,11 +148,19 @@ class Engine:
             self._evaluate_rule(rule, entity, self.watermark)
 
     def _route(self, event: Event) -> list[Rule]:
-        return [rule for rule in self.store.list_rules(enabled_only=True)
-                if (template := self._templates.get(rule.template)) is not None
-                and template.entity_kind == event.entity_kind
-                and event.type in template.watches
-                and event.entity_id in resolve_scope(rule, self.org)]
+        routed = []
+        for rule in self.store.list_rules(enabled_only=True):
+            template = self._templates.get(rule.template)
+            if template is None or template.entity_kind != event.entity_kind or event.type not in template.watches:
+                continue
+            try:
+                scope = resolve_scope(rule, self.org)
+            except Exception:  # e.g. org.json edited after the rule was stored
+                log.warning("rule %s scope no longer resolves against the org config; skipped", rule.rule_id)
+                continue
+            if event.entity_id in scope:
+                routed.append(rule)
+        return routed
 
     @contextmanager
     def _isolated(self, rule_id: str, entity_id: str) -> Iterator[None]:
