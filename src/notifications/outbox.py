@@ -40,7 +40,7 @@ def format_notification(n: Notification) -> str:
 
 def drain(store: SqliteStateStore, notifier: Notifier) -> int:
     count = 0
-    for n in sorted(store.unsent_notifications(), key=lambda n: (n.emitted_at, n.notification_id)):
+    for n in store.unsent_notifications():
         notifier.send(n, format_notification(n))
         store.mark_sent(n.notification_id, n.emitted_at)
         count += 1

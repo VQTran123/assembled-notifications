@@ -38,16 +38,20 @@ def test_drain_sends_once(store):
     assert store.list_notifications()[0].sent_at == ts("09:30:00")
 
 
-def test_drain_order_and_failure_keeps_earlier_marked(store):
-    a = make_notification(notification_id="b", emitted_at=ts("09:31:00"))
-    b = make_notification(notification_id="z", emitted_at=ts("09:30:00"))
-    c = make_notification(notification_id="a", emitted_at=ts("09:30:00"))
-    for n in (a, b, c):
-        store.add_notification(n)
+def test_drain_follows_emission_order(store):
+    t = ts("09:30:00")
+    ids = ["r:billing:9:resolved:2", "r:billing:10:opened:0", "r:billing:10:reminder:1",
+           "r:billing:10:closed:2"]
+    late = make_notification(notification_id="r:billing:10:zlate:0", emitted_at=ts("09:31:00"))
+    for nid in ids:
+        store.add_notification(make_notification(notification_id=nid, emitted_at=t))
+    store.add_notification(late)
     sent = []
     drain(store, FakeNotifier(sent))
-    assert [n.notification_id for n, _ in sent] == ["a", "z", "b"]
+    assert [n.notification_id for n, _ in sent] == [*ids, late.notification_id]
 
+
+def test_drain_failure_keeps_earlier_marked(store):
     store.add_notification(make_notification(notification_id="f1", emitted_at=ts("09:40:00")))
     store.add_notification(make_notification(notification_id="f2", emitted_at=ts("09:41:00")))
 
