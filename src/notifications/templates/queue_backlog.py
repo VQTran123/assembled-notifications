@@ -1,22 +1,22 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, Field, model_validator
 
 from notifications.entity import EntityState, observed_at
 from notifications.templates.base import NO_OPINION, Evaluation
 
 
 class QueueBacklogParams(BaseModel):
-    max_waiting: int
-    clear_at: int | None = None
+    max_waiting: int = Field(ge=1)
+    clear_at: int | None = Field(default=None, ge=0)
 
     @model_validator(mode="after")
     def _derive_and_check(self) -> "QueueBacklogParams":
         if self.clear_at is None:
             self.clear_at = max(0, self.max_waiting - 5)
-        if self.clear_at < 0 or self.clear_at >= self.max_waiting:
-            raise ValueError("clear_at must be >= 0 and < max_waiting")
+        if self.clear_at >= self.max_waiting:
+            raise ValueError("clear_at must be < max_waiting")
         return self
 
 

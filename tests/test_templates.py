@@ -107,3 +107,14 @@ def test_describe_strings():
     assert r["queue_backlog"].describe(QueueBacklogParams(max_waiting=20), "billing") == "billing backlog > 20"
     assert r["agent_adherence"].describe(AdherenceParams(min_minutes=10), "a_19") == "a_19 out of adherence ≥ 10 min"
     assert r["agent_state_duration"].describe(StateDurationParams(state="on_call", min_minutes=45), "a_11") == "a_11 on_call ≥ 45 min"
+
+
+def test_param_ranges_and_defaults():
+    for bad in (0, 201, -5):
+        with pytest.raises(ValidationError):
+            QueueSlaParams(threshold_pct=bad)
+    for bad in (0, -3):
+        with pytest.raises(ValidationError):
+            QueueBacklogParams(max_waiting=bad)
+    assert QueueSlaParams().threshold_pct == 100
+    assert QueueSlaParams().model_dump() == {"threshold_pct": 100, "clear_pct": 90}

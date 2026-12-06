@@ -1,22 +1,22 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, Field, model_validator
 
 from notifications.entity import EntityState, observed_at
 from notifications.templates.base import NO_OPINION, Evaluation
 
 
 class QueueSlaParams(BaseModel):
-    threshold_pct: int
-    clear_pct: int | None = None
+    threshold_pct: int = Field(default=100, ge=1, le=200)
+    clear_pct: int | None = Field(default=None, ge=0)
 
     @model_validator(mode="after")
     def _derive_and_check(self) -> "QueueSlaParams":
         if self.clear_pct is None:
             self.clear_pct = max(0, self.threshold_pct - 10)
-        if self.clear_pct < 0 or self.clear_pct >= self.threshold_pct:
-            raise ValueError("clear_pct must be >= 0 and < threshold_pct")
+        if self.clear_pct >= self.threshold_pct:
+            raise ValueError("clear_pct must be < threshold_pct")
         return self
 
 
