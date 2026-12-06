@@ -71,13 +71,12 @@ def engine(org):
 
 def add_rule(engine, rule_id, template, *, queues=None, agents=None, group=None, params=None,
              owner="lead_maria", remind_every_min=15):
-    from notifications.rules import Rule, Scope, validate_rule
+    from notifications.rules import Rule, Scope
 
     rule = Rule(rule_id=rule_id, owner_id=owner, template=template,
                 scope=Scope(queues=queues, agents=agents, group=group),
                 params=params or {}, remind_every_min=remind_every_min)
-    engine.store.put_rule(validate_rule(rule, engine.org))
-    return []
+    return engine.upsert_rule(rule)
 
 
 def kinds(notifs):

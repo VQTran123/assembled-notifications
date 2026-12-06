@@ -108,3 +108,20 @@ When you finish a task, append a section **at the end** using this shape. Do not
 - Task 7: if an edit changes `remind_every_min`, slots re-anchor on `condition_at` with the new interval; recompute `next_reminder_at` with `_next_slot(alarm.condition_at, remind, now, inclusive=True)` (or as the Task 7 brief says) and note the choice.
 - `_advance` skips due deadlines whose rule is missing/disabled (and clears them); reminders for an alarm whose rule row is gone are logged and skipped (Task 7 closes alarms on delete).
 **Test helpers added (where):** `tests/conftest.py`: `engine` fixture (`Engine` over `:memory:` with `org`), `add_rule(engine, rule_id, template, *, queues=None, agents=None, group=None, params=None, owner="lead_maria", remind_every_min=15)` (stores via `put_rule(validate_rule(...))`, returns `[]`; Task 7 switches to `engine.upsert_rule`), `kinds(notifs)`.
+
+## Task 7 — Engine: rule changes
+**Built:** `Engine.upsert_rule` / `Engine.delete_rule` with reconciliation of alarms and deadlines against stored entity state at the watermark (spec §10 "Rule changes").
+**Public interfaces (exact names/signatures others use):**
+- `Engine.upsert_rule(rule: Rule) -> list[Notification]`: `validate_rule` first (raises `RuleValidationError` before any write), then store + reconcile in one unit of work; covers create, edit, pause (`enabled=False`) and re-enable. With `watermark is None` it only stores the rule.
+- `Engine.delete_rule(rule_id: str) -> list[Notification]`: open alarms → `closed` / `rule_deleted`, deadlines cleared, rule row deleted; alarm rows kept. Unknown id → `KeyError`.
+- Private: `_reconcile(old, rule, now)`, `_keep(old, rule, alarm, ev, now)`.
+**Decisions / deviations from the plan:**
+- Kept alarms: `next_reminder_at` is recomputed only if `remind_every_min` changed, as `_next_slot(condition_at, new_remind, now, inclusive=False)` (controller ruling; the brief's `last_notified_at + remind` would break the condition_at anchoring). `last_observed` is refreshed from the re-evaluation, silently.
+- `closed` / `rule_edited` notifications have `condition_at` = watermark; `rule_edited` resolves carry the re-evaluation's observed values.
+- Closing notifications (pause, scope-out, `rule_edited`) are titled with the rule the alarm was opened under (the pre-edit rule), so a lead sees "billing SLA ≥ 100%" resolve, not the new threshold.
+- No per-rule savepoint isolation in reconcile: any exception aborts the whole upsert/delete (nothing written, watermark and emitted list restored) so the API can report it.
+**Gotchas for later tasks:**
+- `upsert_rule` / `delete_rule` return only that call's notifications; they are also in the outbox, so the API/drain need not forward the return value separately.
+- Reminder cadence after an interval change can skip already-passed slots under the new interval (no burst), consistent with `_fire_reminder`.
+- `SqliteStateStore` has no `close()`; with `-W error` a `ResourceWarning` for a GC'd in-memory connection can surface (nondeterministic, not seen in a normal run).
+**Test helpers added (where):** `tests/conftest.py` `add_rule` now calls `engine.upsert_rule(...)` and returns its notifications.

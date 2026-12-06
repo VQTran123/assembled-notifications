@@ -8,7 +8,7 @@ from typing import Any, Iterator, Mapping
 from notifications.alarms import Alarm, Notification, alarm_id_for, notification_id_for
 from notifications.entity import EntityState, apply_event, is_stale, new_entity
 from notifications.events import Event
-from notifications.rules import OrgConfig, Rule, params_model, resolve_scope
+from notifications.rules import OrgConfig, Rule, params_model, resolve_scope, validate_rule
 from notifications.store import SqliteStateStore
 from notifications.templates import REGISTRY, Evaluation, Template
 
@@ -56,6 +56,71 @@ class Engine:
             if self.watermark is not None:
                 self._advance(self.watermark, inclusive=True)
         return self._emitted
+
+    def upsert_rule(self, rule: Rule) -> list[Notification]:
+        """Create, edit, pause or re-enable a rule, reconciling its alarms and deadlines (spec §10).
+        Validation errors raise before any write; any other failure writes nothing."""
+        rule = validate_rule(rule, self.org)
+        with self._unit_of_work():
+            old = self.store.get_rule(rule.rule_id)
+            self.store.put_rule(rule)
+            if self.watermark is not None:
+                self._reconcile(old, rule, self.watermark)
+        return self._emitted
+
+    def delete_rule(self, rule_id: str) -> list[Notification]:
+        """Close the rule's open alarms (history kept), drop its deadlines, delete the rule."""
+        with self._unit_of_work():
+            rule = self.store.get_rule(rule_id)
+            if rule is None:
+                raise KeyError(rule_id)
+            for alarm in self.store.open_alarms_for_rule(rule_id):
+                self._resolve(rule, alarm, self.watermark, reason="rule_deleted", kind="closed")
+            self.store.clear_deadlines_for_rule(rule_id)
+            self.store.delete_rule(rule_id)
+        return self._emitted
+
+    # rule changes
+    def _reconcile(self, old: Rule | None, rule: Rule, now: datetime) -> None:
+        """Bring alarms and deadlines in line with a changed rule, evaluated at `now`.
+        Closing notifications use the rule the alarm was opened under (`old`)."""
+        self.store.clear_deadlines_for_rule(rule.rule_id)
+        closing = old or rule
+        if not rule.enabled:
+            for alarm in self.store.open_alarms_for_rule(rule.rule_id):
+                self._resolve(closing, alarm, now, reason="rule_paused", kind="closed")
+            return
+        scope = resolve_scope(rule, self.org)
+        for alarm in self.store.open_alarms_for_rule(rule.rule_id):
+            if alarm.key.entity_id not in scope:
+                self._resolve(closing, alarm, now, reason="rule_edited")
+        template = self._templates[rule.template]
+        params = params_model(rule)
+        for entity in self.store.list_entities(template.entity_kind):
+            if entity.key.entity_id not in scope:
+                continue
+            ev = template.evaluate(params, entity, now)
+            alarm = self.store.get_open_alarm(rule.rule_id, entity.key)
+            if alarm is None:
+                self._apply(rule, entity, ev, now)
+            elif ev.open or (not ev.clear and ev.deadline is None):
+                self._keep(old, rule, alarm, ev, now)
+            else:
+                if ev.observed:
+                    alarm.last_observed, alarm.last_observed_at = ev.observed, ev.observed_at
+                self._resolve(closing, alarm, now, reason="rule_edited")
+                if ev.deadline is not None:
+                    self.store.set_deadline(rule.rule_id, entity.key, ev.deadline)
+
+    def _keep(self, old: Rule | None, rule: Rule, alarm: Alarm, ev: Evaluation, now: datetime) -> None:
+        """An alarm still true under the edited rule stays open silently. A new reminder interval
+        re-anchors its slots on condition_at."""
+        if ev.observed:
+            alarm.last_observed, alarm.last_observed_at = ev.observed, ev.observed_at
+        if old is not None and old.remind_every_min != rule.remind_every_min:
+            alarm.next_reminder_at = _next_slot(
+                alarm.condition_at, timedelta(minutes=rule.remind_every_min), now, inclusive=False)
+        self.store.put_alarm(alarm)
 
     # event processing
     @contextmanager
