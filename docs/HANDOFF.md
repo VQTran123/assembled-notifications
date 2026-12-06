@@ -27,3 +27,12 @@ When you finish a task, append a section **at the end** using this shape. Keep i
 - `Engine` exposes `.store` and `.org` as public attributes.
 
 ---
+
+## Task 1 — Project scaffold and event parsing  (commit 9c48b77)
+**Built:** `pyproject.toml` (setuptools, src layout), `.gitignore`, `notifications.events` with three pydantic event models and `parse_event`.
+**Public interfaces (exact names/signatures others use):**
+- `QueueSnapshot`, `AgentStateChange`, `AdherenceCheck` (each with `entity_kind` / `entity_id` properties); `Event` discriminated union on `type`.
+- `EventParseError(ValueError)`; `parse_event(line: str) -> Event`.
+**Decisions / deviations from the plan:** `ts` and `violation_started_at` typed `AwareDatetime` (pydantic), so naive timestamps are rejected as parse errors; enforces the all-UTC-aware constraint.
+**Gotchas for later tasks:** parsed `ts` keeps the offset given in input (`Z` gives UTC); non-UTC offsets are not normalized. Tests open `events.jsonl` relative to the repo root (run pytest from there).
+**Test helpers added (where):** none.
