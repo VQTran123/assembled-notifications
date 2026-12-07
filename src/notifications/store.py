@@ -298,6 +298,11 @@ class SqliteStateStore:
             observed=p["observed"], observed_at=p["observed_at"], condition_at=_dt(row["condition_at"]),
             emitted_at=_dt(row["emitted_at"]), reason=p["reason"], sent_at=_dt(row["sent_at"]))
 
+    def clear_runtime_state(self) -> None:
+        """Delete everything the event stream produced; keep the rules. Call inside a transaction."""
+        for table in ("entity_state", "alarms", "deadlines", "outbox", "processed_events", "stream_position"):
+            self._conn.execute(f"DELETE FROM {table}")
+
     # stream position
     def get_position(self, source_id: str) -> tuple[int | None, datetime | None]:
         row = self._conn.execute(

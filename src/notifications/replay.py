@@ -63,14 +63,25 @@ class ReplaySession:
     def __init__(self, engine: Engine, notifier: Notifier, events_path: str, keep_recent: int = 20):
         self.engine = engine
         self.notifier = notifier
+        self.events_path = events_path
         with open(events_path, encoding="utf-8") as f:
             self.total = sum(1 for _ in f)
-        start_after, _ = engine.store.get_position(engine.source_id)
-        self._lines = iter(FileReplaySource(events_path, start_after))
         self.recent: deque[dict[str, Any]] = deque(maxlen=keep_recent)
+        self._open()
+
+    def _open(self) -> None:
+        start_after, _ = self.engine.store.get_position(self.engine.source_id)
+        self._lines = iter(FileReplaySource(self.events_path, start_after))
         self.done = False
         if (start_after or 0) >= self.total:
             self._finish()
+
+    def reset(self) -> None:
+        """Start over: clear everything the replay produced (rules are kept) and rewind to line 1."""
+        self.close()
+        self.engine.reset()
+        self.recent.clear()
+        self._open()
 
     @property
     def position(self) -> int:

@@ -3,6 +3,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from notifications.api import create_app
+from notifications.replay import run_replay
 from notifications.rules import load_org
 from notifications.store import SqliteStateStore
 from tests.conftest import FakeNotifier
@@ -88,3 +89,41 @@ def test_replay_off_without_events(tmp_path):
     client = TestClient(create_app(SqliteStateStore(str(tmp_path / "x.db")), load_org(ORG), FakeNotifier([])))
     assert client.get("/replay").json() == {"enabled": False}
     assert client.post("/replay/step").status_code == 404
+
+
+def test_database_already_replayed_shows_as_finished(tmp_path):
+    db = tmp_path / "done.db"
+    run_replay(EVENTS, RULES, ORG, str(db), FakeNotifier([]))
+    client = _app(db)
+    status = client.get("/replay").json()
+    assert status["done"] and status["position"] == 96
+    assert client.post("/replay/step").json()["processed"] == []
+    assert _all_notifications(client) == EXPECTED  # nothing replayed twice, nothing re-sent
+
+
+def test_start_over_clears_state_keeps_rules_and_replays_identically(client):
+    while not client.post("/replay/step", json={"count": 50}).json()["done"]:
+        pass
+    status = client.post("/replay/reset").json()
+    assert status["position"] == 0 and not status["done"] and status["stream_time"] is None and status["recent"] == []
+    assert client.get("/alarms").json() == [] and client.get("/notifications").json() == []
+    assert len(client.get("/rules").json()) == 5
+    while not client.post("/replay/step", json={"count": 50}).json()["done"]:
+        pass
+    assert _all_notifications(client) == EXPECTED
+
+
+def test_start_over_mid_replay_uses_the_rules_as_edited(client):
+    client.post("/replay/step", json={"count": 20})
+    client.patch("/rules/r_team_long_call", json={"enabled": False})
+    client.post("/replay/reset")
+    while not client.post("/replay/step", json={"count": 50}).json()["done"]:
+        pass
+    got = _all_notifications(client)
+    assert all(rule != "r_team_long_call" for rule, *_ in got)
+    assert got == [n for n in EXPECTED if n[0] != "r_team_long_call"]
+
+
+def test_start_over_needs_replay(tmp_path):
+    client = TestClient(create_app(SqliteStateStore(str(tmp_path / "x.db")), load_org(ORG), FakeNotifier([])))
+    assert client.post("/replay/reset").status_code == 404

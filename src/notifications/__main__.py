@@ -17,13 +17,13 @@ def main(argv: list[str] | None = None) -> None:
     replay.add_argument("--stop-after", type=int, default=None)
     replay.add_argument("--log", default=None, help="also append notification lines to this file")
 
-    serve = commands.add_parser("serve", help="serve the HTTP API over an existing database")
+    serve = commands.add_parser("serve", help="serve the web page and HTTP API, with replay controls")
     serve.add_argument("--db", default="notifications.db")
     serve.add_argument("--org", default="seed/org.json")
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8000)
-    serve.add_argument("--events", default=None, help="events file the web page can step through")
-    serve.add_argument("--rules", default=None, help="seed these rules if the database lacks them")
+    serve.add_argument("--events", default="events.jsonl", help="events file the web page steps through")
+    serve.add_argument("--rules", default="seed/seed_rules.json", help="seed these rules if the database lacks them")
 
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")

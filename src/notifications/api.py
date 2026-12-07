@@ -166,6 +166,14 @@ def create_app(store: SqliteStateStore, org: OrgConfig, notifier: Notifier,
             processed = session.step((step or ReplayStep()).count)
             return {"enabled": True, "processed": processed, **session.status()}
 
+    @app.post("/replay/reset")
+    def replay_reset() -> dict[str, Any]:
+        """Clear alarms, notifications, entity state and progress; keep the rules."""
+        session = _replay()
+        with lock:
+            session.reset()
+            return {"enabled": True, **session.status()}
+
     @app.get("/", include_in_schema=False)
     def index() -> FileResponse:
         return FileResponse(INDEX_HTML, media_type="text/html")

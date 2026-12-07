@@ -57,6 +57,14 @@ class Engine:
                 self._advance(self.watermark, inclusive=True)
         return self._emitted
 
+    def reset(self) -> None:
+        """Forget all stream-derived state (alarms, notifications, entities, deadlines, position,
+        watermark) so the stream can be replayed from the start. Rules are kept."""
+        with self.store.transaction():
+            self.store.clear_runtime_state()
+        self.watermark = None
+        self._emitted = []
+
     def upsert_rule(self, rule: Rule) -> list[Notification]:
         """Create, edit, pause or re-enable a rule, reconciling its alarms and deadlines.
         Validation errors raise before any write; any other failure writes nothing."""

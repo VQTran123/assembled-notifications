@@ -106,6 +106,7 @@
   .link { background: none; border: 0; padding: 0; color: var(--ink-soft); text-decoration: underline; cursor: pointer; }
   .link:hover { color: var(--ink); }
   .link.danger:hover { color: var(--alarm); }
+  button:disabled { opacity: .45; cursor: not-allowed; }
 
   /* ---------- open alarms: the one loud thing on the page ---------- */
   .alarms { list-style: none; padding: 0; margin: 0; background: var(--surface); border-radius: var(--radius-lg); border: 1px solid var(--rule); }
@@ -223,6 +224,7 @@
       <button class="primary" id="play" type="button">Play</button>
       <button class="quiet" id="step" type="button">Next event</button>
       <button class="quiet" id="to-end" type="button">Play to end</button>
+      <button class="link danger" id="start-over" type="button">Start over</button>
       <label class="help">Speed
         <select id="speed">
           <option value="1500">Slow</option>
@@ -243,7 +245,7 @@
       <button class="quiet push" id="refresh" type="button">Refresh</button>
     </div>
     <ul class="alarms" id="alarms" aria-live="polite"></ul>
-    <p class="note" id="alarms-note">Alarms here change when you change a rule. To step through events on this page, start the server with --events.</p>
+    <p class="note" id="alarms-note">Alarms here change when you change a rule.</p>
 
     <div class="activity-wrap">
       <div class="section-head"><h2>Recent activity</h2></div>
@@ -682,6 +684,10 @@ function renderReplay(status) {
   label.textContent = status.done ? 'Finished' : replay.playing ? 'Playing' : 'Paused';
   label.className = replay.playing && !status.done ? 'state playing' : 'state';
   for (const id of ['#play', '#step', '#to-end']) $(id).disabled = status.done;
+  $('#start-over').disabled = status.position === 0;
+  $('#alarms-note').textContent = status.done
+    ? 'The replay has finished, so alarms now change only when you change a rule. Start over to replay it.'
+    : 'Play the replay to watch alarms open and close. Pause it any time to change a rule.';
   $('#play').textContent = replay.playing ? 'Pause' : status.position ? 'Resume' : 'Play';
   $('#recent-events').replaceChildren(...status.recent.slice(0, 4).map((e) => {
     const li = el('li');
@@ -735,11 +741,25 @@ $('#to-end').addEventListener('click', async () => {
   do { body = await step(1000); } while (body && !body.done);
 });
 
+$('#start-over').addEventListener('click', async () => {
+  const ok = confirm('Start the replay over? This clears all alarms, notifications and progress. Your rules are kept, including any changes.');
+  if (!ok) return;
+  setPlaying(false);
+  while (replay.busy) await new Promise((resolve) => setTimeout(resolve, 50));
+  try {
+    renderReplay(await api('POST', '/replay/reset'));
+    state.seen = null;
+    say('Started over. Press Play to replay from the first event.');
+  } catch (err) {
+    $('#page-error').textContent = `Couldn't start over: ${err.message}`;
+  }
+  await refresh();
+});
+
 async function initReplay() {
   const status = await api('GET', '/replay');
   if (!status.enabled) return;
   $('#replay').hidden = false;
-  $('#alarms-note').textContent = 'Play the replay to watch alarms open and close. Pause it any time to change a rule.';
   renderReplay(status);
 }
 
