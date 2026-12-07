@@ -55,8 +55,7 @@ flowchart TB
         end
 
         store[("SQLite store")]
-        drain["Outbox drain"]
-        notifier["Notifier"]
+        delivery["Delivery"]
     end
 
     user -- "manages rules, views alarms" --> api
@@ -65,12 +64,11 @@ flowchart TB
     replay -- "one event at a time" --> engine
     engine -- "reads and writes" --> store
     api -. "reads alarms" .-> store
-    store -- "after commit" --> drain
-    drain --> notifier
-    notifier -- "notifications" --> user
+    store -- "after commit" --> delivery
+    delivery -- "notifications" --> user
 ```
 
-The user (a team lead, or a client acting for one) manages rules and views alarms through the rules API and web page, and receives notifications back. Events arrive through the event source, which replays a file today and resumes where it stopped. The engine is pure (no I/O or wall clock) and runs on event time: it drops duplicate and stale events, updates per-entity state, lets each rule's template decide whether its condition opens or clears, and opens, reminds and resolves alarms. It is the only component that changes alarm state. Notifications are written to the outbox in the same transaction as the event, and the drain hands them to the notifier (console and web page) only after it commits.
+The user (a team lead, or a client acting for one) manages rules and views alarms through the rules API and web page, and receives notifications back. Events arrive through the event source, which replays a file today and resumes where it stopped. The engine is pure (no I/O or wall clock) and runs on event time: it drops duplicate and stale events, updates per-entity state, lets each rule's template decide whether its condition opens or clears, and opens, reminds and resolves alarms. It is the only component that changes alarm state. Notifications are written to the outbox in the same transaction as the event. Only after it commits does delivery drain the outbox, in order, and hand each notification to a notifier: the console today, Slack or email later, without changing the outbox. The web page doesn't get notifications from delivery; it reads them from the store through the API.
 
 ### Data store
 
