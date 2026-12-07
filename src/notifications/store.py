@@ -34,7 +34,6 @@ CREATE TABLE IF NOT EXISTS outbox (
     payload_json TEXT NOT NULL, condition_at TEXT NOT NULL, emitted_at TEXT NOT NULL, sent_at TEXT);
 CREATE INDEX IF NOT EXISTS outbox_alarm ON outbox (alarm_id);
 CREATE TABLE IF NOT EXISTS processed_events (event_id TEXT PRIMARY KEY);
-CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS stream_position (
     source_id TEXT PRIMARY KEY, position INTEGER, watermark TEXT);
 """
@@ -76,6 +75,9 @@ class SqliteStateStore:
         self._conn.row_factory = sqlite3.Row
         self._depth = 0
         self._savepoints = 0
+        exists = self._conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'rules'").fetchone()
+        self.is_new = exists is None  # True only when this call created the database
         self._conn.executescript(_SCHEMA)
 
     @contextmanager
@@ -298,14 +300,6 @@ class SqliteStateStore:
             detail=p["detail"],
             observed=p["observed"], observed_at=p["observed_at"], condition_at=_dt(row["condition_at"]),
             emitted_at=_dt(row["emitted_at"]), reason=p["reason"], sent_at=_dt(row["sent_at"]))
-
-    def get_meta(self, key: str) -> str | None:
-        row = self._conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
-        return row["value"] if row else None
-
-    def set_meta(self, key: str, value: str) -> None:
-        self._conn.execute("INSERT INTO meta (key, value) VALUES (?, ?)"
-                           " ON CONFLICT(key) DO UPDATE SET value = excluded.value", (key, value))
 
     def clear_runtime_state(self) -> None:
         """Delete everything the event stream produced; keep the rules. Call inside a transaction."""
