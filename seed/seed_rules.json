@@ -1,0 +1,12 @@
+[
+  {"rule_id": "r_sla_breach", "owner_id": "lead_maria", "template": "queue_sla",
+   "scope": {"queues": ["billing", "tier_2", "vip"]}, "params": {"threshold_pct": 100}, "remind_every_min": 15},
+  {"rule_id": "r_billing_at_risk", "owner_id": "lead_maria", "template": "queue_sla",
+   "scope": {"queues": ["billing"]}, "params": {"threshold_pct": 80}, "remind_every_min": 15},
+  {"rule_id": "r_billing_backlog", "owner_id": "lead_maria", "template": "queue_backlog",
+   "scope": {"queues": ["billing"]}, "params": {"max_waiting": 20}, "remind_every_min": 15},
+  {"rule_id": "r_team_adherence", "owner_id": "lead_maria", "template": "agent_adherence",
+   "scope": {"group": "team_maria"}, "params": {"min_minutes": 10}, "remind_every_min": 15},
+  {"rule_id": "r_team_long_call", "owner_id": "lead_maria", "template": "agent_state_duration",
+   "scope": {"group": "team_maria"}, "params": {"state": "on_call", "min_minutes": 45}, "remind_every_min": 15}
+]

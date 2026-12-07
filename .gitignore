@@ -1,0 +1,7 @@
+.venv/
+*.db
+__pycache__/
+*.egg-info/
+docs/superpowers/
+docs/WRITEUP.md
+brainstorm.md
