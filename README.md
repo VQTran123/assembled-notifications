@@ -29,7 +29,7 @@ Add `--log out.txt` to also append the lines to a file.
 .venv/bin/python -m notifications serve --db live.db
 ```
 
-This serves the web page and API, with replay controls for `events.jsonl`, and seeds the rules from `seed/seed_rules.json` if the database doesn't have them. A new database starts at the first event. A database that was already replayed, such as `demo.db` above, opens showing everything in it, with the replay marked finished.
+This serves the web page and API, with replay controls for `events.jsonl`, and loads the rules from `seed/seed_rules.json` when it creates a new database. A new database starts at the first event. A database that was already replayed, such as `demo.db` above, opens showing everything in it, with the replay marked finished.
 
 Open http://127.0.0.1:8000/ for the web page. Pick who you are signed in as, then:
 

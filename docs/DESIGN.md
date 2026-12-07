@@ -41,22 +41,22 @@ A **rule** defines a contract between the user and the system that, when breache
 
 ```mermaid
 flowchart TB
-    user(["Client<br/><small>configures rules, receives and views alarms</small>"])
-    stream[["Upstream event stream<br/><small>events.jsonl today, Kafka in production</small>"]]
+    user(["Client"])
+    stream[["Event stream"]]
 
     subgraph service["Notification service"]
         direction TB
-        api["Rules API<br/><small>POST · PATCH · DELETE /rules<br/>GET /alarms · /notifications<br/>web page at /</small>"]
-        replay["Event source<br/><small>replay CLI, or stepped from the web page<br/>resumes where it stopped</small>"]
+        api["Rules API + web page"]
+        replay["Event source"]
 
-        subgraph engine["Engine (pure, event time)"]
+        subgraph engine["Engine"]
             direction TB
-            ingest["Ingest<br/><small>dedupe, drop stale, fold state</small>"] --> evaluate["Route and evaluate<br/><small>templates decide open or clear</small>"] --> lifecycle["Alarm lifecycle<br/><small>open, remind, resolve; timers</small>"]
+            ingest["Ingest"] --> evaluate["Evaluate rules"] --> lifecycle["Alarm lifecycle"]
         end
 
-        store[("SQLite store: one transaction per event<br/><small>rules · entity_state · alarms · deadlines · outbox · processed_events · position + watermark</small>")]
-        drain["Outbox drain<br/><small>sends unsent rows in order</small>"]
-        notifier["Notifier<br/><small>console and HTML page</small>"]
+        store[("SQLite store")]
+        drain["Outbox drain"]
+        notifier["Notifier"]
     end
 
     user -- "manages rules, views alarms" --> api
@@ -64,13 +64,27 @@ flowchart TB
     api -- "rule changes" --> engine
     replay -- "one event at a time" --> engine
     engine -- "reads and writes" --> store
-    api -. "reads alarms and notifications" .-> store
+    api -. "reads alarms" .-> store
     store -- "after commit" --> drain
     drain --> notifier
     notifier -- "notifications" --> user
 ```
 
-The user (a team lead, or a client acting for one) sits outside the service and talks to it only through the rules API, and receives notifications back from it. Events arrive from upstream through the event source. Rule changes and events both go through the engine, which is the only component that changes alarm state. Notifications are written to the outbox in the same transaction and delivered only after it commits.
+The user (a team lead, or a client acting for one) manages rules and views alarms through the rules API and web page, and receives notifications back. Events arrive through the event source, which replays a file today and resumes where it stopped. The engine is pure (no I/O or wall clock) and runs on event time: it drops duplicate and stale events, updates per-entity state, lets each rule's template decide whether its condition opens or clears, and opens, reminds and resolves alarms. It is the only component that changes alarm state. Notifications are written to the outbox in the same transaction as the event, and the drain hands them to the notifier (console and web page) only after it commits.
+
+### Data store
+
+One SQLite transaction per event covers all of these tables, so an event is applied completely or not at all.
+
+| Table | Holds |
+| --- | --- |
+| `rules` | Each rule's settings, scope, owner and enabled flag. |
+| `entity_state` | The latest known state of each queue and agent. |
+| `alarms` | Open and resolved alarms; at most one open per rule and entity. |
+| `deadlines` | When to re-check a rule that can become true with no event. |
+| `outbox` | Notifications, with whether each has been sent. |
+| `processed_events` | Event ids already applied, to drop duplicates. |
+| `stream_position` | How far through the stream the service is, and the watermark. |
 
 ## Key design decisions
 
