@@ -2,8 +2,7 @@
 
 Shared catch-up notes for everyone (human or agent) building this system. Read this before starting a task; append to it when you finish one.
 
-- **Spec:** `docs/superpowers/specs/2026-12-06-intraday-notifications-design.md`
-- **Plan:** `docs/superpowers/plans/2026-12-06-intraday-notifications.md`
+- **Design:** [`docs/DESIGN.md`](DESIGN.md) and [`docs/DESIGN-DETAILS.md`](DESIGN-DETAILS.md). The original spec and task plan were working documents and are not in the repo; "spec §N" below refers to their sections.
 - **Setup:** `python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'`; tests: `.venv/bin/python -m pytest`
 
 ## How to add an entry
