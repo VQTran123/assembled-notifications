@@ -35,10 +35,15 @@ def load_rules(path: str) -> list[Rule]:
 
 
 def seed_rules(engine: Engine, rules_path: str) -> None:
-    """Add the file's rules that the store doesn't have yet; rules changed since (e.g. via the API) win."""
-    for rule in load_rules(rules_path):
-        if engine.store.get_rule(rule.rule_id) is None:
-            engine.upsert_rule(rule)
+    """Load the seed rules into a database once. After that the database owns its rules: an edited or
+    deleted seed rule is never restored. A database that already has rules counts as seeded."""
+    store = engine.store
+    if store.get_meta("rules_seeded") is None:
+        if not store.list_rules():
+            for rule in load_rules(rules_path):
+                engine.upsert_rule(rule)
+        with store.transaction():
+            store.set_meta("rules_seeded", rules_path)
 
 
 def describe_event(event: Event) -> str:

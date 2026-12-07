@@ -4,7 +4,7 @@ import pytest
 
 from notifications.entity import DEFAULT_CUSTOMER, EntityKey
 from notifications.templates import REGISTRY
-from tests.conftest import add_rule, kinds, snapshot, state_change, ts
+from tests.conftest import add_rule, check, kinds, snapshot, state_change, ts
 
 
 def test_opens_once_and_not_again_while_open(engine):
@@ -286,6 +286,28 @@ def test_rule_with_removed_group_is_skipped_not_fatal(engine, caplog):
                                scope=Scope(group="team_removed"), params={"state": "on_call", "min_minutes": 45}))
     with caplog.at_level(logging.WARNING, logger="notifications.engine"):
         engine.handle_event(state_change(ts("09:10:00"), "a_11", "on_call"), 1)
-        out = engine.handle_event(state_change(ts("09:56:00"), "a_11", "on_call"), 2)
+        out = engine.handle_event(state_change(ts("09:56:00"), "a_07", "available"), 2)
     assert kinds(out) == [("ok", "a_11", "opened", ts("09:55:00"))]
     assert any(r.levelno == logging.WARNING and "gone" in r.getMessage() for r in caplog.records)
+
+
+def test_new_adherence_violation_not_yet_due_resolves_stale_alarm(engine):
+    # The "back in adherence" check was lost: a fresh violation must not extend the old alarm.
+    add_rule(engine, "r", "agent_adherence", agents=["a_19"], params={"min_minutes": 10})
+    opened = engine.handle_event(check(ts("09:50:00"), "a_19", True, ts("09:35:00")), 1)
+    assert kinds(opened) == [("r", "a_19", "opened", ts("09:45:00"))]
+    n = engine.handle_event(check(ts("10:31:00"), "a_19", True, ts("10:30:00")), 2)
+    assert [k[2] for k in kinds(n)] == ["reminder", "resolved"]  # one collapsed reminder for the gap, then resolve
+    assert engine.store.get_open_alarm("r", EntityKey(DEFAULT_CUSTOMER, "a_19")) is None
+    later = engine.handle_event(check(ts("10:41:00"), "a_19", True, ts("10:30:00")), 3)
+    assert kinds(later) == [("r", "a_19", "opened", ts("10:40:00"))]
+
+
+def test_same_state_again_restarts_the_clock_and_resolves(engine):
+    add_rule(engine, "r", "agent_state_duration", agents=["a_11"], params={"state": "on_break", "min_minutes": 15})
+    engine.handle_event(state_change(ts("09:00:00"), "a_11", "on_break"), 1)
+    assert [k[2] for k in kinds(engine.handle_event(state_change(ts("09:20:00"), "a_07", "available"), 2))] == ["opened"]
+    n = engine.handle_event(state_change(ts("09:21:00"), "a_11", "on_break"), 3)
+    assert [k[2] for k in kinds(n)] == ["resolved"]
+    again = engine.handle_event(state_change(ts("09:37:00"), "a_07", "available"), 4)
+    assert kinds(again) == [("r", "a_11", "opened", ts("09:36:00"))]

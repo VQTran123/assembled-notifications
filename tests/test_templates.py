@@ -70,7 +70,9 @@ def test_params_reject_clear_not_below_open():
 
 def test_params_derived_defaults():
     assert QueueSlaParams(threshold_pct=80).model_dump() == {"threshold_pct": 80, "clear_pct": 70}
-    assert QueueSlaParams(threshold_pct=1).clear_pct == 0
+    assert QueueSlaParams(threshold_pct=2).clear_pct == 1
+    with pytest.raises(ValidationError):
+        QueueSlaParams(threshold_pct=1)  # no clear level below 1% exists
     assert QueueBacklogParams(max_waiting=20).model_dump() == {"max_waiting": 20, "clear_at": 15}
     assert QueueBacklogParams(max_waiting=3).clear_at == 0
 
@@ -190,3 +192,14 @@ def test_explain_sentences():
     assert r["agent_state_duration"].explain(StateDurationParams(state="on_call", min_minutes=45)) == (
         "Alert when an agent is on_call for 45 minutes or more; clear when they leave on_call.")
     assert all(t.label and t.description for t in r.values())
+
+
+@pytest.mark.parametrize("params", [{"threshold_pct": 10, "clear_pct": 0}, {"threshold_pct": 50, "clear_pct": 0}])
+def test_sla_clear_level_of_zero_is_rejected(params):
+    # wait * 100 < sla * 0 is never true, so the alarm could never clear
+    with pytest.raises(ValidationError):
+        QueueSlaParams(**params)
+
+
+def test_sla_low_threshold_defaults_to_a_reachable_clear_level():
+    assert QueueSlaParams(threshold_pct=10).clear_pct == 1

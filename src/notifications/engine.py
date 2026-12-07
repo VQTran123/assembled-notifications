@@ -239,6 +239,12 @@ class Engine:
                 self.store.clear_deadline(rule.rule_id, entity.key)
         elif ev.clear:
             self._resolve(rule, alarm, now, reason="cleared", ev=ev)
+        elif ev.deadline is not None:
+            # The condition restarted and isn't due yet (e.g. a new violation after a lost "back in
+            # adherence" check, or on_break -> on_break). The old problem is over: resolve it and
+            # wait for the new deadline, as _reconcile does for edited rules.
+            self._resolve(rule, alarm, now, reason="cleared", ev=ev)
+            self.store.set_deadline(rule.rule_id, entity.key, ev.deadline)
         elif ev.observed:
             alarm.last_observed, alarm.last_observed_at = ev.observed, ev.observed_at
             self.store.put_alarm(alarm)

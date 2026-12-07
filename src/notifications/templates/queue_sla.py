@@ -11,18 +11,18 @@ class QueueSlaParams(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     threshold_pct: int = Field(
-        default=100, ge=1, le=200, title="Alert at",
+        default=100, ge=2, le=200, title="Alert at",
         description="Opens when the longest wait reaches this share of the queue's SLA target. 100 means the SLA is breached.",
         json_schema_extra={"unit": "% of SLA"})
     clear_pct: int | None = Field(
-        default=None, ge=0, title="Clear below",
+        default=None, ge=1, title="Clear below",
         description="Resolves once the longest wait drops below this. Leave blank for 10 points under the alert level.",
         json_schema_extra={"unit": "% of SLA"})
 
     @model_validator(mode="after")
     def _derive_and_check(self) -> "QueueSlaParams":
         if self.clear_pct is None:
-            self.clear_pct = max(0, self.threshold_pct - 10)
+            self.clear_pct = max(1, self.threshold_pct - 10)
         if self.clear_pct >= self.threshold_pct:
             raise ValueError("clear_pct must be < threshold_pct")
         return self

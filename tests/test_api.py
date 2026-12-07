@@ -153,3 +153,24 @@ def test_rules_carry_a_plain_english_summary(client):
     rule = client.get("/rules/r_billing_backlog").json()
     assert rule["summary"] == "Alert when more than 20 contacts are waiting; clear once 15 or fewer are waiting."
     assert all(r["summary"] for r in client.get("/rules").json())
+
+
+@pytest.mark.parametrize("rule_id", ["team/a", "q:support", "", "has space"])
+def test_rule_id_must_be_url_and_alarm_id_safe(client, rule_id):
+    r = client.post("/rules", json={"rule_id": rule_id, "owner_id": "lead_maria", "template": "queue_backlog",
+                                    "scope": {"queues": ["vip"]}, "params": {"max_waiting": 5}})
+    assert r.status_code == 422 and r.json()["field"] == "rule_id"
+
+
+def test_deleted_seed_rule_stays_deleted_after_restart(tmp_path):
+    from notifications.store import SqliteStateStore
+    db = str(tmp_path / "seed.db")
+
+    def app():
+        return TestClient(create_app(SqliteStateStore(db), load_org("seed/org.json"), FakeNotifier([]),
+                                     events_path="events.jsonl", rules_path="seed/seed_rules.json"))
+    first = app()
+    assert first.delete("/rules/r_team_long_call").status_code == 204
+    restarted = app()
+    assert restarted.get("/rules/r_team_long_call").status_code == 404
+    assert len(restarted.get("/rules").json()) == 4

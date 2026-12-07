@@ -36,7 +36,8 @@ class Scope(BaseModel):
 
 
 class Rule(BaseModel):
-    rule_id: str
+    # Used in URL paths and as the first part of alarm ids ("rule:entity:n"), so no "/" or ":".
+    rule_id: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_.-]+$")
     owner_id: str
     template: str
     scope: Scope
