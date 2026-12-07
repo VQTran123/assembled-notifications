@@ -10,8 +10,13 @@ from notifications.templates.base import NO_OPINION, Evaluation
 class QueueBacklogParams(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    max_waiting: int = Field(ge=1)
-    clear_at: int | None = Field(default=None, ge=0)
+    max_waiting: int = Field(
+        ge=1, title="Alert above", description="Opens when more than this many contacts are waiting.",
+        json_schema_extra={"unit": "contacts waiting"})
+    clear_at: int | None = Field(
+        default=None, ge=0, title="Clear at or below",
+        description="Resolves once the queue is down to this many. Leave blank for 5 fewer than the alert level.",
+        json_schema_extra={"unit": "contacts waiting"})
 
     @model_validator(mode="after")
     def _derive_and_check(self) -> "QueueBacklogParams":
@@ -24,6 +29,8 @@ class QueueBacklogParams(BaseModel):
 
 class QueueBacklogTemplate:
     name = "queue_backlog"
+    label = "Queue backlog"
+    description = "Too many contacts are waiting in a queue."
     params_schema = QueueBacklogParams
     entity_kind: Literal["queue", "agent"] = "queue"
     watches = frozenset({"queue_snapshot"})
@@ -40,6 +47,10 @@ class QueueBacklogTemplate:
 
     def describe(self, params: QueueBacklogParams, entity_id: str) -> str:
         return f"{entity_id} backlog > {params.max_waiting}"
+
+    def explain(self, params: QueueBacklogParams) -> str:
+        return (f"Alert when more than {params.max_waiting} contacts are waiting;"
+                f" clear once {params.clear_at} or fewer are waiting.")
 
     def summarize(self, params: QueueBacklogParams, observed: dict[str, Any]) -> str:
         if "tickets_waiting" not in observed:

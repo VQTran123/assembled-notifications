@@ -181,3 +181,12 @@ def test_summarize_state_duration_open_and_resolved():
     ("agent_state_duration", StateDurationParams(state="on_call", min_minutes=45))])
 def test_summarize_empty_observed_is_empty(name, params):
     assert REGISTRY[name].summarize(params, {}) == "" and REGISTRY[name].at_open({}) is None
+
+
+def test_explain_sentences():
+    r = REGISTRY
+    assert r["queue_sla"].explain(QueueSlaParams(threshold_pct=80)) == (
+        "Alert when the longest wait reaches 80% of the SLA target; clear once it drops below 70%.")
+    assert r["agent_state_duration"].explain(StateDurationParams(state="on_call", min_minutes=45)) == (
+        "Alert when an agent is on_call for 45 minutes or more; clear when they leave on_call.")
+    assert all(t.label and t.description for t in r.values())

@@ -10,8 +10,14 @@ from notifications.templates.base import NO_OPINION, Evaluation, number
 class QueueSlaParams(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    threshold_pct: int = Field(default=100, ge=1, le=200)
-    clear_pct: int | None = Field(default=None, ge=0)
+    threshold_pct: int = Field(
+        default=100, ge=1, le=200, title="Alert at",
+        description="Opens when the longest wait reaches this share of the queue's SLA target. 100 means the SLA is breached.",
+        json_schema_extra={"unit": "% of SLA"})
+    clear_pct: int | None = Field(
+        default=None, ge=0, title="Clear below",
+        description="Resolves once the longest wait drops below this. Leave blank for 10 points under the alert level.",
+        json_schema_extra={"unit": "% of SLA"})
 
     @model_validator(mode="after")
     def _derive_and_check(self) -> "QueueSlaParams":
@@ -24,6 +30,8 @@ class QueueSlaParams(BaseModel):
 
 class QueueSlaTemplate:
     name = "queue_sla"
+    label = "Queue SLA at risk"
+    description = "The oldest waiting contact is close to, or past, the queue's SLA target."
     params_schema = QueueSlaParams
     entity_kind: Literal["queue", "agent"] = "queue"
     watches = frozenset({"queue_snapshot"})
@@ -42,6 +50,10 @@ class QueueSlaTemplate:
 
     def describe(self, params: QueueSlaParams, entity_id: str) -> str:
         return f"{entity_id} SLA ≥ {params.threshold_pct}%"
+
+    def explain(self, params: QueueSlaParams) -> str:
+        return (f"Alert when the longest wait reaches {params.threshold_pct}% of the SLA target;"
+                f" clear once it drops below {params.clear_pct}%.")
 
     def summarize(self, params: QueueSlaParams, observed: dict[str, Any]) -> str:
         if "longest_wait_sec" not in observed:

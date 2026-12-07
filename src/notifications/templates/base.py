@@ -25,6 +25,8 @@ NO_OPINION = Evaluation()
 
 class Template(Protocol):
     name: str
+    label: str  # short name shown to users
+    description: str  # one line on what the template watches for
     params_schema: type[BaseModel]
     entity_kind: Literal["queue", "agent"]
     watches: frozenset[str]
@@ -32,6 +34,10 @@ class Template(Protocol):
     def evaluate(self, params: BaseModel, entity: EntityState, now: datetime) -> Evaluation: ...
 
     def describe(self, params: BaseModel, entity_id: str) -> str: ...
+
+    def explain(self, params: BaseModel) -> str:
+        """The rule's settings as one plain-English sentence, for listing rules."""
+        ...
 
     def summarize(self, params: BaseModel, observed: dict[str, Any]) -> str:
         """One plain-English line about `observed` (an evaluation's values); "" if empty."""
