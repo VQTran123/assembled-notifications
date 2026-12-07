@@ -4,22 +4,22 @@ The system turns a live stream of contact-center events into a small number of a
 
 The detailed design (components, event lifecycle, timers, rule changes, durability, scaling) is in [DESIGN-DETAILS.md](DESIGN-DETAILS.md).
 
-## Glossary
+## Key concepts
+
+A **rule** defines a contract between the user and the system that, when breached, triggers an alarm and a notification. Rules are applied to the queues, agents and groups that a team lead owns. Each rule is built from one of four **templates**: queue SLA at risk, queue backlog, agent out of adherence, and agent in a state too long.
+
+- **Alarm:** an open problem raised when a rule is breached. It has a lifecycle: open until the condition clears, then resolved.
+- **Notification:** a message sent to the rule's owner about an alarm. It carries the reason it fired: which rule, what was observed, and when.
+
+### Glossary
 
 | Term | Meaning |
 | --- | --- |
-| Team lead | The audience. Owns queues and agents, and configures rules for them. |
-| Entity | A queue or an agent. State is kept per (customer, entity). |
-| Rule | A lead's instance of a template: template, parameters, scope, owner, reminder interval, enabled flag. |
-| Template | One of four rule types (`queue_sla`, `queue_backlog`, `agent_adherence`, `agent_state_duration`) that decides when a condition opens and clears. |
-| Scope | The queues, agents or agent group a rule watches. Groups come from `org.json`. |
-| Alarm | An open problem raised when a rule is breached for one entity. It is OPEN until the condition clears or the rule changes, then RESOLVED. |
-| Notification | A message to the rule's owner about an alarm: `opened`, `reminder`, `resolved` or `closed` (rule paused or deleted). |
-| Watermark | The latest event timestamp seen. The system's only clock; persisted with the stream position. |
-| Deadline | A stored future time at which a rule is re-evaluated, for conditions that become true with no triggering event (e.g. an agent on a call too long). |
-| Reminder | A repeat notification for a still-open alarm, every `remind_every_min` (default 15). |
-| Hysteresis | A clear threshold below the open threshold, so a queue hovering near the line doesn't flap. |
-| Outbox | The table notifications are written to inside the event's transaction; they are delivered only after it commits. |
+| Entity | A queue or an agent; state is kept per entity. |
+| Watermark | The latest event time seen: the system's only clock. |
+| Deadline | A stored time to re-check a rule, for conditions that become true with no event (e.g. a call running too long). |
+| Hysteresis | A clear threshold below the alert threshold, so an alarm doesn't flap. |
+| Outbox | Where notifications are written in the event's transaction, to be sent after it commits. |
 
 ## Functional requirements
 
