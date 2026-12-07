@@ -35,7 +35,7 @@ Ten modules in `src/notifications/` (about 1,500 lines) split into three layers.
 | `engine.py` | Engine | `Engine`: handles each event, fires timers, applies rule changes. The only place alarm state changes. | Templates, rules, store |
 | `store.py` | Edge | `SqliteStateStore`: rules, entity state, alarms, deadlines, outbox, processed event ids, stream position and watermark. Transactions and per-rule savepoints. | SQLite |
 | `outbox.py` | Edge | `drain` sends unsent notifications through a `Notifier` in emission order and marks each sent. `ConsoleNotifier` prints one line each. | Store, notifier |
-| `replay.py`, `__main__.py` | Edge | `ReplaySession` reads `events.jsonl` from the stored position a step at a time, feeds the engine and drains after each event. The `replay` command runs it straight through; `serve --events` lets the web page step it via `POST /replay/step`, through the same engine and lock as the rules API. | Engine, outbox |
+| `replay.py`, `__main__.py` | Edge | `ReplaySession` reads `events.jsonl` from the stored position a step at a time, feeds the engine and drains after each event. The `replay` command runs it straight through; `serve` lets the web page step it via `POST /replay/step`, through the same engine and lock as the rules API. | Engine, outbox |
 | `api.py`, `static/index.html` | Edge | FastAPI: `/rules` CRUD, `GET /alarms`, `GET /notifications`, `GET /templates`, `GET /org`. `/` serves a static page, a thin client over these endpoints, where users configure rules and view open alarms. One lock serialises all store access. | Engine, store, outbox |
 
 The engine never branches on a template name. Adding a template means adding one file to `templates/` and registering it; the engine, store and API are unchanged.
@@ -96,6 +96,52 @@ A rule change takes effect immediately, against the current state of every entit
 | Delete | `DELETE /rules/{id}` | Open alarms closed, history kept, rule removed | `closed`, reason `rule_deleted` |
 
 Invalid input returns 422 with one shape, `{field, reason}`, for both body errors and template rules. Examples are a reminder interval under 5 minutes, an empty scope, an unknown parameter, or a clear threshold at or above the open threshold. Nothing is written for a rejected change. A rule's group is resolved against `org.json` on every event. A rule whose group no longer exists is skipped with a warning, so it doesn't break routing for the others.
+
+## HTTP API
+
+`serve` exposes the API on port 8000 by default; the web page at `/` uses nothing but these endpoints. Every rule change drains new notifications to the server console.
+
+| Endpoint | What it does |
+| --- | --- |
+| `POST /rules` | Create a rule. 409 if the id exists. |
+| `GET /rules?owner_id=` | List rules, each with a plain-English `summary` of its settings. |
+| `GET /rules/{id}` | One rule. 404 if unknown. |
+| `PATCH /rules/{id}` | Change `scope`, `params`, `remind_every_min` or `enabled`. `params` replaces the stored params. |
+| `DELETE /rules/{id}` | Delete a rule and close its open alarms. |
+| `GET /alarms?status=&owner_id=` | Alarms, each with a `title` and `detail` in plain English. |
+| `GET /notifications?owner_id=` | Notifications, newest first (up to 200). |
+| `GET /templates` | Each template's label, description, entity kind and settings schema (titles, units, help). |
+| `GET /org` | Queues and agent groups, for scope choices. |
+| `GET /replay` | Replay status: position, total, stream time, whether it has finished, and the latest events. |
+| `POST /replay/step` | Process the next `{"count": n}` events (1–1000). Does nothing once the replay has finished. |
+| `POST /replay/reset` | Start over: delete alarms, notifications, entity state, deadlines, processed events and progress. Rules are kept. |
+| `GET /` | The web page. |
+
+Invalid input returns 422 with `{"field", "reason"}`.
+
+Example calls, against a server started on a replayed database:
+
+```
+# open alarms
+curl 'localhost:8000/alarms?status=open'
+curl 'localhost:8000/alarms?status=open&owner_id=lead_maria'
+
+# pause a rule: its open alarms are closed
+curl -X PATCH localhost:8000/rules/r_team_long_call \
+     -H 'content-type: application/json' -d '{"enabled": false}'
+
+# see the "closed" notifications
+curl 'localhost:8000/notifications?owner_id=lead_maria' | python3 -m json.tool | grep -B3 -A3 '"closed"'
+
+# create / inspect / delete
+curl -X POST localhost:8000/rules -H 'content-type: application/json' \
+     -d '{"rule_id":"r_vip","owner_id":"lead_maria","template":"queue_backlog","scope":{"queues":["vip"]},"params":{"max_waiting":5}}'
+curl localhost:8000/rules/r_vip
+curl -X DELETE localhost:8000/rules/r_vip
+
+# step the replay through the next 10 events
+curl -X POST localhost:8000/replay/step -H 'content-type: application/json' -d '{"count": 10}'
+```
 
 ## Durability and data resilience
 
