@@ -22,6 +22,8 @@ def main(argv: list[str] | None = None) -> None:
     serve.add_argument("--org", default="seed/org.json")
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8000)
+    serve.add_argument("--events", default=None, help="events file the web page can step through")
+    serve.add_argument("--rules", default=None, help="seed these rules if the database lacks them")
 
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
@@ -35,7 +37,8 @@ def main(argv: list[str] | None = None) -> None:
         from notifications.rules import load_org
         from notifications.store import SqliteStateStore
 
-        app = create_app(SqliteStateStore(args.db), load_org(args.org), ConsoleNotifier())
+        app = create_app(SqliteStateStore(args.db), load_org(args.org), ConsoleNotifier(),
+                         events_path=args.events, rules_path=args.rules)
         uvicorn.run(app, host=args.host, port=args.port)
 
 

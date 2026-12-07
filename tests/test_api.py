@@ -73,9 +73,39 @@ def test_notifications_json_newest_first_with_iso_times(client):
     assert [n["emitted_at"] for n in body] == sorted((n["emitted_at"] for n in body), reverse=True)
 
 
-def test_index_page_lists_notifications(client):
-    text = client.get("/").text
-    assert "a_07 on_call ≥ 45 min" in text and "<table>" in text
+def test_index_serves_the_rules_and_alarms_page(client):
+    r = client.get("/")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/html")
+    assert 'id="rule-form"' in r.text and 'id="alarms"' in r.text and 'id="replay"' in r.text
+
+
+def test_templates_describe_their_params(client):
+    templates = {t["name"]: t for t in client.get("/templates").json()}
+    assert set(templates) == {"queue_sla", "queue_backlog", "agent_adherence", "agent_state_duration"}
+    assert templates["queue_sla"]["entity_kind"] == "queue"
+    assert templates["queue_sla"]["label"] == "Queue SLA at risk" and templates["queue_sla"]["description"]
+    threshold = templates["queue_sla"]["params"]["properties"]["threshold_pct"]
+    assert threshold["title"] == "Alert at" and threshold["unit"] == "% of SLA"
+    assert templates["queue_sla"]["params"]["properties"]["threshold_pct"]["default"] == 100
+    assert templates["agent_state_duration"]["params"]["required"] == ["state", "min_minutes"]
+
+
+def test_org_lists_queues_and_groups(client):
+    org = client.get("/org").json()
+    assert "billing" in org["queues"] and org["groups"]["team_maria"]["lead_id"] == "lead_maria"
+
+
+def test_open_alarms_carry_title_and_detail(client):
+    alarms = client.get("/alarms", params={"status": "open"}).json()
+    long_call = next(a for a in alarms if a["rule_id"] == "r_team_long_call" and a["entity_id"] == "a_07")
+    assert long_call["title"] == "a_07 on_call ≥ 45 min"
+    assert long_call["detail"] and "current_state" not in long_call["detail"]
+
+
+def test_alarm_of_deleted_rule_has_empty_title(client):
+    client.delete("/rules/r_team_long_call")
+    closed = [a for a in client.get("/alarms").json() if a["rule_id"] == "r_team_long_call"]
+    assert closed and all(a["title"] == "" and a["status"] == "resolved" for a in closed)
 
 
 @pytest.mark.parametrize("value", [1, 0, -5])
@@ -102,9 +132,9 @@ def test_notifications_carry_detail_and_observed(client):
     assert reminder["detail"].endswith("; was 130s at open") and reminder["observed"]["longest_wait_sec"] == 90
 
 
-def test_index_page_shows_plain_detail(client):
-    text = client.get("/").text
-    assert "<td>on_call since 09:25</td>" in text and "longest_wait_sec" not in text
+def test_notifications_carry_plain_detail(client):
+    details = [n["detail"] for n in client.get("/notifications").json()]
+    assert "on_call since 09:25" in details and not any("longest_wait_sec" in d for d in details)
 
 
 def test_body_validation_error_has_field_and_reason(client):
@@ -117,3 +147,9 @@ def test_body_validation_error_has_field_and_reason(client):
 def test_patch_remind_error_names_field(client):
     r = client.patch("/rules/r_team_long_call", json={"remind_every_min": 1})
     assert r.json()["field"] == "remind_every_min" and "5" in r.json()["reason"]
+
+
+def test_rules_carry_a_plain_english_summary(client):
+    rule = client.get("/rules/r_billing_backlog").json()
+    assert rule["summary"] == "Alert when more than 20 contacts are waiting; clear once 15 or fewer are waiting."
+    assert all(r["summary"] for r in client.get("/rules").json())

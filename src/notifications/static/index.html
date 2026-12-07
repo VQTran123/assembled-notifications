@@ -1,0 +1,764 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Intraday notifications</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --ink: #1d2433;
+    --ink-soft: #566173;
+    --page: #eef1f4;
+    --surface: #ffffff;
+    --rule: #cfd6de;
+    --alarm: #b42318;
+    --alarm-wash: #fbeceb;
+    --active: #0f766e;
+    --active-wash: #e3f2f0;
+    --remind: #a15c07;
+    --paused: #8a94a3;
+    --focus: #2457c5;
+    --radius-sm: 4px;
+    --radius-lg: 10px;
+    font-family: "Atkinson Hyperlegible", system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-size: 16px;
+    line-height: 1.45;
+    color: var(--ink);
+    background: var(--page);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; }
+  h1, h2, h3, p { margin: 0; }
+  button, input, select { font: inherit; color: inherit; }
+  :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+  time, .num { font-variant-numeric: tabular-nums; }
+
+  /* ---------- header ---------- */
+  .bar {
+    display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap;
+    padding: 1rem 2rem; background: var(--ink); color: #fff;
+  }
+  .bar h1 { font-size: 1.25rem; font-weight: 700; }
+  .bar p { color: #b9c2cf; font-size: .9rem; }
+  .who { display: flex; align-items: center; gap: .5rem; font-size: .9rem; color: #d6dce5; }
+  .who select { background: #2c3548; color: #fff; border: 1px solid #485269; border-radius: var(--radius-sm); padding: .3rem .5rem; }
+
+  /* ---------- replay bar ---------- */
+  .replay { background: var(--surface); border-bottom: 1px solid var(--rule); }
+  .replay-inner {
+    max-width: 78rem; margin: 0 auto; padding: 1rem 2rem;
+    display: grid; grid-template-columns: auto minmax(12rem, 1fr) auto; gap: .75rem 2rem; align-items: center;
+  }
+  .replay h2 { font-size: .95rem; color: var(--ink-soft); font-weight: 400; }
+  .clock { display: flex; align-items: baseline; gap: .6rem; }
+  .clock time { font-size: 1.9rem; font-weight: 700; line-height: 1; }
+  .clock .state { font-size: .9rem; color: var(--ink-soft); }
+  .clock .state.playing { color: var(--active); font-weight: 700; }
+  .progress { height: .5rem; background: var(--page); border-radius: 1rem; overflow: hidden; }
+  .progress span { display: block; height: 100%; width: 0; background: var(--ink); border-radius: 1rem; transition: width .3s; }
+  .progress-text { font-size: .85rem; color: var(--ink-soft); margin-top: .35rem; }
+  .controls { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
+  .controls select { border: 1px solid var(--rule); border-radius: var(--radius-sm); padding: .4rem .5rem; background: #fff; }
+  .controls .primary { min-width: 5.5rem; }
+  .recent-events { grid-column: 1 / -1; list-style: none; margin: 0; padding: 0; display: grid; gap: .2rem; font-size: .88rem; }
+  .recent-events li { display: grid; grid-template-columns: 4.2rem 8.5rem 1fr; gap: .75rem; color: var(--ink-soft); }
+  .recent-events li:first-child { color: var(--ink); }
+  .recent-events .kind { font-weight: 700; }
+  @media (max-width: 900px) {
+    .replay-inner { grid-template-columns: 1fr; padding: 1rem 1.25rem; }
+    .recent-events li { grid-template-columns: 3.6rem 1fr; }
+    .recent-events .kind { display: none; }
+  }
+  @media (prefers-reduced-motion: reduce) { .progress span { transition: none; } }
+
+  /* rows that just appeared */
+  @media (prefers-reduced-motion: no-preference) {
+    .fresh { animation: arrive 2.5s ease-out; }
+    @keyframes arrive { from { background-color: #fff3c4; } to { background-color: transparent; } }
+  }
+
+  /* ---------- layout ---------- */
+  .layout {
+    display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 2rem;
+    max-width: 78rem; margin: 0 auto; padding: 2rem;
+  }
+  @media (max-width: 900px) { .layout { grid-template-columns: 1fr; padding: 1.25rem; } .bar { padding: 1rem 1.25rem; } }
+  .section-head { display: flex; align-items: baseline; gap: .75rem; margin-bottom: .75rem; }
+  .section-head h2 { font-size: 1.15rem; }
+  .section-head .push { margin-left: auto; }
+  .count { color: var(--ink-soft); }
+  .note { color: var(--ink-soft); font-size: .85rem; margin-top: .6rem; }
+
+  /* ---------- buttons ---------- */
+  .primary {
+    background: var(--ink); color: #fff; border: 0; border-radius: var(--radius-sm);
+    padding: .5rem .9rem; font-weight: 700; cursor: pointer;
+  }
+  .primary:hover { background: #2f3a52; }
+  .quiet {
+    background: none; border: 1px solid var(--rule); border-radius: var(--radius-sm);
+    padding: .4rem .75rem; cursor: pointer; color: var(--ink);
+  }
+  .quiet:hover { border-color: var(--ink-soft); }
+  .link { background: none; border: 0; padding: 0; color: var(--ink-soft); text-decoration: underline; cursor: pointer; }
+  .link:hover { color: var(--ink); }
+  .link.danger:hover { color: var(--alarm); }
+
+  /* ---------- open alarms: the one loud thing on the page ---------- */
+  .alarms { list-style: none; padding: 0; margin: 0; background: var(--surface); border-radius: var(--radius-lg); border: 1px solid var(--rule); }
+  .alarm { display: grid; grid-template-columns: auto 1fr auto; gap: 1rem; align-items: start; padding: 1rem 1.25rem; border-top: 1px solid var(--rule); }
+  .alarm:first-child { border-top: 0; }
+  .lamp { width: .85rem; height: .85rem; margin-top: .35rem; border-radius: 50%; background: var(--alarm); box-shadow: 0 0 0 4px var(--alarm-wash); }
+  .alarm h3 { font-size: 1.05rem; }
+  .alarm .detail { margin-top: .15rem; }
+  .alarm .rule-name { color: var(--ink-soft); font-size: .85rem; margin-top: .3rem; }
+  .alarm .since { text-align: right; color: var(--ink-soft); font-size: .8rem; }
+  .alarm .since time { display: block; font-size: 1.35rem; font-weight: 700; color: var(--alarm); line-height: 1.1; }
+  .all-clear { display: flex; gap: 1rem; align-items: center; padding: 1.25rem; }
+  .all-clear .lamp { margin-top: 0; background: var(--active); box-shadow: 0 0 0 4px var(--active-wash); }
+  @media (prefers-reduced-motion: no-preference) {
+    .alarm .lamp { animation: glow 2.4s ease-in-out infinite; }
+    @keyframes glow { 50% { box-shadow: 0 0 0 7px var(--alarm-wash); } }
+  }
+
+  /* ---------- activity ---------- */
+  .activity-wrap { margin-top: 2.25rem; }
+  .activity { list-style: none; padding: 0; margin: 0; }
+  .event { display: grid; grid-template-columns: 3.2rem 5.5rem 1fr; gap: .75rem; padding: .55rem 0; border-bottom: 1px solid var(--rule); font-size: .92rem; }
+  .event time { color: var(--ink-soft); }
+  .tag { font-weight: 700; font-size: .85rem; }
+  .tag.opened { color: var(--alarm); }
+  .tag.reminder { color: var(--remind); }
+  .tag.resolved { color: var(--active); }
+  .tag.closed { color: var(--paused); }
+  .event .detail { color: var(--ink-soft); }
+
+  /* ---------- rules ---------- */
+  .rules { list-style: none; padding: 0; margin: 0; }
+  .rule { padding: 1rem 0; border-bottom: 1px solid var(--rule); }
+  .rule:first-child { border-top: 1px solid var(--rule); }
+  .rule-top { display: flex; align-items: flex-start; gap: 1rem; }
+  .rule h3 { font-size: 1rem; flex: 1; }
+  .rule .sentence { margin-top: .25rem; }
+  .rule .watching { color: var(--ink-soft); font-size: .9rem; margin-top: .25rem; }
+  .rule-foot { display: flex; gap: 1rem; align-items: center; margin-top: .5rem; font-size: .85rem; color: var(--ink-soft); }
+  .rule-foot .rule-id { margin-right: auto; }
+  .rule.paused h3, .rule.paused .sentence { color: var(--paused); }
+  .empty { color: var(--ink-soft); padding: 1rem 0; }
+
+  /* pause switch */
+  .switch { display: inline-flex; align-items: center; gap: .5rem; background: none; border: 0; padding: 0; cursor: pointer; font-size: .85rem; color: var(--ink-soft); white-space: nowrap; }
+  .switch .track { width: 2.25rem; height: 1.25rem; border-radius: 1rem; background: var(--paused); position: relative; transition: background .15s; }
+  .switch .track::after { content: ""; position: absolute; top: .15rem; left: .15rem; width: .95rem; height: .95rem; border-radius: 50%; background: #fff; transition: transform .15s; }
+  .switch[aria-checked="true"] .track { background: var(--active); }
+  .switch[aria-checked="true"] .track::after { transform: translateX(1rem); }
+  @media (prefers-reduced-motion: reduce) { .switch .track, .switch .track::after { transition: none; } }
+
+  .status { min-height: 1.4em; font-size: .9rem; color: var(--active); margin-bottom: .5rem; }
+  .error { color: var(--alarm); font-size: .9rem; }
+
+  /* ---------- rule dialog ---------- */
+  dialog { border: 0; border-radius: var(--radius-lg); padding: 0; width: min(40rem, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); color: var(--ink); }
+  dialog::backdrop { background: rgb(29 36 51 / .45); }
+  .dialog-head { display: flex; justify-content: space-between; align-items: center; padding: 1.1rem 1.5rem; border-bottom: 1px solid var(--rule); }
+  .dialog-head h2 { font-size: 1.15rem; }
+  .dialog-body { padding: 1.25rem 1.5rem; display: grid; gap: 1.5rem; }
+  .dialog-foot { display: flex; justify-content: flex-end; align-items: center; gap: .75rem; padding: 1rem 1.5rem; border-top: 1px solid var(--rule); background: var(--page); border-radius: 0 0 var(--radius-lg) var(--radius-lg); }
+  .dialog-foot .error { margin-right: auto; }
+  fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+  legend { font-weight: 700; padding: 0; margin-bottom: .6rem; }
+
+  .choices { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; }
+  @media (max-width: 560px) { .choices { grid-template-columns: 1fr; } }
+  .choice { position: relative; display: block; border: 1px solid var(--rule); border-radius: var(--radius-sm); padding: .7rem .8rem; cursor: pointer; }
+  .choice input { position: absolute; opacity: 0; }
+  .choice strong { display: block; }
+  .choice span { color: var(--ink-soft); font-size: .88rem; }
+  .choice:has(input:checked) { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+  .choice:has(input:focus-visible) { outline: 3px solid var(--focus); outline-offset: 2px; }
+
+  .chips { display: flex; flex-wrap: wrap; gap: .4rem; }
+  .chip { position: relative; display: inline-flex; align-items: center; gap: .35rem; border: 1px solid var(--rule); border-radius: 2rem; padding: .25rem .7rem; cursor: pointer; font-size: .92rem; }
+  .chip:has(input:checked) { background: var(--ink); color: #fff; border-color: var(--ink); }
+  .chip input { position: absolute; opacity: 0; }
+  .chip:has(input:focus-visible) { outline: 3px solid var(--focus); outline-offset: 2px; }
+  .modes { display: grid; gap: .4rem; margin-bottom: .6rem; }
+  .modes label { display: flex; gap: .5rem; align-items: center; }
+
+  .field + .field { margin-top: 1rem; }
+  .field > label { font-weight: 700; display: block; margin-bottom: .3rem; }
+  .field .optional { font-weight: 400; color: var(--ink-soft); }
+  .input-row { display: flex; align-items: center; gap: .5rem; }
+  .input-row input { border: 1px solid var(--rule); border-radius: var(--radius-sm); padding: .45rem .6rem; background: #fff; }
+  .input-row input[type="number"] { width: 6.5rem; }
+  .input-row input[type="text"] { width: 14rem; }
+  .unit { color: var(--ink-soft); }
+  .help { color: var(--ink-soft); font-size: .85rem; margin-top: .25rem; max-width: 34rem; }
+  input:invalid:not(:placeholder-shown):not(:focus) { border-color: var(--alarm); }
+</style>
+</head>
+<body>
+<header class="bar">
+  <div>
+    <h1>Intraday notifications</h1>
+    <p>Alarms for your queues and your team, from the rules you set.</p>
+  </div>
+  <label class="who">Signed in as <select id="owner"></select></label>
+</header>
+
+<section class="replay" id="replay" aria-labelledby="replay-title" hidden>
+  <div class="replay-inner">
+    <div>
+      <h2 id="replay-title">Replay of events.jsonl</h2>
+      <p class="clock"><time id="stream-time">Not started</time> <span class="state" id="replay-state" role="status">Paused</span></p>
+    </div>
+    <div>
+      <div class="progress" role="progressbar" aria-labelledby="replay-title" id="progress"><span></span></div>
+      <p class="progress-text num" id="progress-text"></p>
+    </div>
+    <div class="controls">
+      <button class="primary" id="play" type="button">Play</button>
+      <button class="quiet" id="step" type="button">Next event</button>
+      <button class="quiet" id="to-end" type="button">Play to end</button>
+      <label class="help">Speed
+        <select id="speed">
+          <option value="1500">Slow</option>
+          <option value="600" selected>Normal</option>
+          <option value="150">Fast</option>
+        </select>
+      </label>
+    </div>
+    <ol class="recent-events" id="recent-events" aria-label="Latest events"></ol>
+  </div>
+</section>
+
+<main class="layout">
+  <section aria-labelledby="alarms-title">
+    <div class="section-head">
+      <h2 id="alarms-title">Open alarms</h2>
+      <span class="count num" id="alarm-count"></span>
+      <button class="quiet push" id="refresh" type="button">Refresh</button>
+    </div>
+    <ul class="alarms" id="alarms" aria-live="polite"></ul>
+    <p class="note" id="alarms-note">Alarms here change when you change a rule. To step through events on this page, start the server with --events.</p>
+
+    <div class="activity-wrap">
+      <div class="section-head"><h2>Recent activity</h2></div>
+      <ol class="activity" id="activity"></ol>
+    </div>
+  </section>
+
+  <section aria-labelledby="rules-title">
+    <div class="section-head">
+      <h2 id="rules-title">Your rules</h2>
+      <button class="primary push" id="new-rule" type="button">New rule</button>
+    </div>
+    <p class="status" id="status" role="status"></p>
+    <p class="error" id="page-error" role="alert"></p>
+    <ul class="rules" id="rules"></ul>
+  </section>
+</main>
+
+<dialog id="rule-dialog" aria-labelledby="form-title">
+  <form id="rule-form" novalidate>
+    <div class="dialog-head">
+      <h2 id="form-title">New rule</h2>
+      <button class="quiet" type="button" data-close>Cancel</button>
+    </div>
+    <div class="dialog-body">
+      <fieldset id="template-field">
+        <legend>What should we watch for?</legend>
+        <div class="choices" id="choices"></div>
+      </fieldset>
+      <fieldset id="scope-field">
+        <legend>Who to watch</legend>
+        <div id="scope"></div>
+      </fieldset>
+      <fieldset>
+        <legend>When to alert</legend>
+        <div id="params"></div>
+        <div class="field">
+          <label for="remind">Remind me every</label>
+          <div class="input-row">
+            <input id="remind" name="remind_every_min" type="number" min="5" value="15" required aria-describedby="remind-help">
+            <span class="unit">minutes</span>
+          </div>
+          <p class="help" id="remind-help">While an alarm stays open. At least 5 minutes.</p>
+        </div>
+      </fieldset>
+      <div class="field" id="id-field">
+        <label for="rule-id">Rule ID</label>
+        <div class="input-row"><input id="rule-id" name="rule_id" type="text" required pattern="[A-Za-z0-9_\-]+" aria-describedby="id-help"></div>
+        <p class="help" id="id-help">Identifies the rule in notifications and the API. Letters, numbers, - and _.</p>
+      </div>
+    </div>
+    <div class="dialog-foot">
+      <p class="error" id="form-error" role="alert"></p>
+      <button class="quiet" type="button" data-close>Cancel</button>
+      <button class="primary" type="submit" id="save">Create rule</button>
+    </div>
+  </form>
+</dialog>
+
+<script>
+// A thin client over the JSON API. All text goes in through textContent, never innerHTML.
+const state = { org: null, templates: {}, rules: [], editing: null, seen: null };
+const $ = (sel) => document.querySelector(sel);
+const owner = () => $('#owner').value;
+const clock = (iso) => (iso ? iso.slice(11, 16) : '');
+const REASONS = { rule_paused: 'rule paused', rule_deleted: 'rule deleted', rule_edited: 'rule changed' };
+const KINDS = { opened: 'Opened', reminder: 'Reminder', resolved: 'Resolved', closed: 'Closed' };
+
+async function api(method, path, body) {
+  const res = await fetch(path, {
+    method, headers: body ? { 'content-type': 'application/json' } : {},
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = res.status === 204 ? null : await res.json();
+  if (!res.ok) throw new Error(errorText(data, res.statusText));
+  return data;
+}
+
+// Turns the API's {field, reason} into a sentence that names the setting the user sees.
+function errorText(data, fallback) {
+  if (!data) return fallback;
+  if (!data.field) return typeof data.detail === 'string' ? data.detail : fallback;
+  const names = { remind_every_min: 'Remind me every', rule_id: 'Rule ID', scope: 'Who to watch', params: 'When to alert' };
+  let reason = data.reason.replace(/^params: /, '').replace(/Value error, /g, '');
+  const t = state.templates[$('#rule-form').dataset.template];
+  if (t) {
+    for (const [key, prop] of Object.entries(t.params.properties)) {
+      reason = reason.replace(new RegExp(`\\b${key}\\b`, 'g'), `"${prop.title || key}"`);
+    }
+  }
+  return `${names[data.field] || data.field}: ${reason.replace(' < ', ' must be less than ').replace('must be must be', 'must be')}`;
+}
+
+function el(tag, text, attrs = {}) {
+  const e = document.createElement(tag);
+  if (text !== undefined && text !== null) e.textContent = text;
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  return e;
+}
+
+function listText(items) {
+  if (items.length <= 2) return items.join(' and ');
+  return `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`;
+}
+
+function watchingText(scope) {
+  if (scope.group) return `Watching everyone in ${scope.group}`;
+  if (scope.queues) return `Watching the ${listText(scope.queues)} ${scope.queues.length > 1 ? 'queues' : 'queue'}`;
+  return `Watching ${listText(scope.agents)}`;
+}
+
+function ledGroups() {
+  return Object.entries(state.org.groups).filter(([, g]) => g.lead_id === owner()).map(([name]) => name);
+}
+function ledAgents() {
+  return Object.values(state.org.groups).filter((g) => g.lead_id === owner()).flatMap((g) => g.agent_ids);
+}
+
+function say(message) {
+  $('#status').textContent = message;
+  $('#page-error').textContent = '';
+}
+
+// ---------- loading ----------
+async function refresh() {
+  try {
+    const q = `owner_id=${encodeURIComponent(owner())}`;
+    const [alarms, rules, notes] = await Promise.all([
+      api('GET', `/alarms?status=open&${q}`), api('GET', `/rules?${q}`), api('GET', `/notifications?${q}`),
+    ]);
+    state.rules = rules;
+    renderRules(rules);
+    renderAlarms(alarms);
+    renderActivity(notes.slice(0, 15));
+    markFresh(alarms, notes);
+  } catch (err) {
+    $('#page-error').textContent = `Couldn't load your alarms and rules: ${err.message}. Check that the server is running, then refresh.`;
+  }
+}
+
+// Briefly highlights alarms and notifications that weren't on screen before this refresh.
+function markFresh(alarms, notes) {
+  const ids = new Set([...alarms.map((a) => a.alarm_id), ...notes.map((n) => n.notification_id)]);
+  if (state.seen) {
+    for (const node of document.querySelectorAll('[data-id]')) {
+      if (!state.seen.has(node.dataset.id)) node.classList.add('fresh');
+    }
+  }
+  state.seen = ids;
+}
+
+function renderAlarms(alarms) {
+  const list = $('#alarms');
+  alarms.sort((a, b) => a.condition_at.localeCompare(b.condition_at));
+  $('#alarm-count').textContent = alarms.length ? `${alarms.length} open` : '';
+  if (!alarms.length) {
+    const li = el('li', undefined, { class: 'all-clear' });
+    li.append(el('span', undefined, { class: 'lamp', 'aria-hidden': 'true' }),
+              el('p', 'All clear. Nothing is breaching your rules right now.'));
+    list.replaceChildren(li);
+    return;
+  }
+  list.replaceChildren(...alarms.map((a) => {
+    const li = el('li', undefined, { class: 'alarm', 'data-id': a.alarm_id });
+    const body = el('div');
+    body.append(el('h3', a.title || a.entity_id), el('p', a.detail, { class: 'detail' }));
+    const rule = state.rules.find((r) => r.rule_id === a.rule_id);
+    const label = rule ? state.templates[rule.template].label : 'Rule';
+    body.append(el('p', `${label} rule, ${a.rule_id}`, { class: 'rule-name' }));
+    const since = el('div', undefined, { class: 'since' });
+    since.append(el('time', clock(a.condition_at), { datetime: a.condition_at }), 'since');
+    li.append(el('span', undefined, { class: 'lamp', 'aria-hidden': 'true' }), body, since);
+    return li;
+  }));
+}
+
+function renderActivity(notes) {
+  const list = $('#activity');
+  if (!notes.length) { list.replaceChildren(el('li', 'Nothing yet. Notifications appear here as alarms open and close.', { class: 'empty' })); return; }
+  list.replaceChildren(...notes.map((n) => {
+    const li = el('li', undefined, { class: 'event', 'data-id': n.notification_id });
+    const what = el('div');
+    const reason = REASONS[n.reason] ? `, ${REASONS[n.reason]}` : '';
+    what.append(el('span', n.title), el('div', (n.detail || '') + reason, { class: 'detail' }));
+    li.append(el('time', clock(n.condition_at), { datetime: n.condition_at }),
+              el('span', KINDS[n.kind] || n.kind, { class: `tag ${n.kind}` }), what);
+    return li;
+  }));
+}
+
+function renderRules(rules) {
+  const list = $('#rules');
+  if (!rules.length) { list.replaceChildren(el('li', 'You have no rules yet. Create one to start getting alarms.', { class: 'empty' })); return; }
+  list.replaceChildren(...rules.map((r) => {
+    const t = state.templates[r.template];
+    const li = el('li', undefined, { class: r.enabled ? 'rule' : 'rule paused' });
+
+    const top = el('div', undefined, { class: 'rule-top' });
+    const toggle = el('button', undefined, { type: 'button', role: 'switch', class: 'switch',
+                                             'aria-checked': String(r.enabled), 'aria-label': `${r.rule_id} active` });
+    toggle.append(el('span', undefined, { class: 'track', 'aria-hidden': 'true' }), r.enabled ? 'Active' : 'Paused');
+    toggle.onclick = () => act(() => api('PATCH', path(r), { enabled: !r.enabled }),
+      r.enabled ? `Paused ${r.rule_id}. Its open alarms were closed.` : `Resumed ${r.rule_id}.`);
+    top.append(el('h3', t ? t.label : r.template), toggle);
+
+    const foot = el('div', undefined, { class: 'rule-foot' });
+    const edit = el('button', 'Edit', { type: 'button', class: 'link' });
+    edit.onclick = () => openDialog(r);
+    const del = el('button', 'Delete', { type: 'button', class: 'link danger' });
+    del.onclick = () => {
+      if (confirm(`Delete ${r.rule_id}? Its open alarms will be closed.`)) act(() => api('DELETE', path(r)), `Deleted ${r.rule_id}.`);
+    };
+    foot.append(el('span', `${r.rule_id}, reminds every ${r.remind_every_min} min`, { class: 'rule-id' }), edit, del);
+
+    li.append(top, el('p', r.summary, { class: 'sentence' }), el('p', watchingText(r.scope), { class: 'watching' }), foot);
+    return li;
+  }));
+}
+
+const path = (r) => `/rules/${encodeURIComponent(r.rule_id)}`;
+
+async function act(action, message) {
+  try {
+    await action();
+    say(message);
+  } catch (err) {
+    $('#status').textContent = '';
+    $('#page-error').textContent = err.message;
+  }
+  await refresh();
+}
+
+// ---------- the rule dialog ----------
+function renderChoices(selected) {
+  const box = $('#choices');
+  box.replaceChildren(...Object.values(state.templates).map((t) => {
+    const label = el('label', undefined, { class: 'choice' });
+    const input = el('input', undefined, { type: 'radio', name: 'template', value: t.name });
+    input.checked = t.name === selected;
+    input.onchange = () => { setTemplate(t.name); };
+    label.append(input, el('strong', t.label), el('span', t.description));
+    return label;
+  }));
+}
+
+function setTemplate(name, rule) {
+  $('#rule-form').dataset.template = name;
+  renderScope(name, rule);
+  renderParams(name, rule);
+  if (!rule) $('#rule-id').value = suggestId(name);
+}
+
+function suggestId(template) {
+  const taken = new Set(state.rules.map((r) => r.rule_id));
+  for (let n = 1; ; n++) {
+    const id = `r_${template}_${n}`;
+    if (!taken.has(id)) return id;
+  }
+}
+
+function chip(name, value, checked) {
+  const label = el('label', undefined, { class: 'chip' });
+  const input = el('input', undefined, { type: 'checkbox', name, value });
+  input.checked = checked;
+  label.append(input, value);
+  return label;
+}
+
+function renderScope(template, rule) {
+  const box = $('#scope');
+  const current = rule ? rule.scope : {};
+  if (state.templates[template].entity_kind === 'queue') {
+    const chips = el('div', undefined, { class: 'chips' });
+    const preset = current.queues || [];
+    for (const q of state.org.queues) chips.append(chip('queues', q, preset.includes(q)));
+    box.replaceChildren(el('p', 'Queues', { class: 'help' }), chips);
+    return;
+  }
+  const modes = el('div', undefined, { class: 'modes' });
+  const groups = ledGroups();
+  const useAgents = Boolean(current.agents);  // the API returns unused scope fields as null
+  groups.forEach((g, i) => {
+    const label = el('label');
+    const input = el('input', undefined, { type: 'radio', name: 'scope_mode', value: `group:${g}` });
+    input.checked = !useAgents && (current.group ? current.group === g : i === 0);
+    label.append(input, `Everyone in ${g}`);
+    modes.append(label);
+  });
+  const pick = el('label');
+  const pickInput = el('input', undefined, { type: 'radio', name: 'scope_mode', value: 'agents' });
+  pickInput.checked = useAgents || !groups.length;
+  pick.append(pickInput, 'Specific agents');
+  modes.append(pick);
+  const chips = el('div', undefined, { class: 'chips', id: 'agent-chips' });
+  for (const a of ledAgents()) chips.append(chip('agents', a, (current.agents || []).includes(a)));
+  const sync = () => { chips.hidden = !pickInput.checked; };
+  modes.addEventListener('change', sync);
+  box.replaceChildren(modes, chips);
+  if (!groups.length) box.append(el('p', `${owner()} doesn't lead a group, so there are no agents to watch.`, { class: 'help' }));
+  sync();
+}
+
+// One labelled input per setting, built from the template's params schema:
+// title -> label, unit -> suffix, description -> help, examples -> suggestions.
+function renderParams(template, rule) {
+  const schema = state.templates[template].params;
+  const required = new Set(schema.required || []);
+  const box = $('#params');
+  box.replaceChildren(...Object.entries(schema.properties).map(([name, prop]) => {
+    const base = prop.anyOf ? prop.anyOf.find((p) => p.type !== 'null') : prop;
+    const numeric = base.type === 'integer' || base.type === 'number';
+    const id = `param-${name}`;
+    const field = el('div', undefined, { class: 'field' });
+    const label = el('label', prop.title || name, { for: id });
+    if (!required.has(name) && prop.default === null) label.append(' ', el('span', '(optional)', { class: 'optional' }));
+    const input = el('input', undefined, { id, name: `param:${name}`, type: numeric ? 'number' : 'text',
+                                           'aria-describedby': `${id}-help`, placeholder: ' ' });
+    if (base.minimum !== undefined) input.min = base.minimum;
+    if (base.exclusiveMinimum !== undefined) input.min = base.exclusiveMinimum + 1;
+    if (base.maximum !== undefined) input.max = base.maximum;
+    if (required.has(name)) input.required = true;
+    const value = rule ? rule.params[name] : prop.default;
+    if (value !== undefined && value !== null) input.value = value;
+    const row = el('div', undefined, { class: 'input-row' });
+    row.append(input);
+    if (prop.unit) row.append(el('span', prop.unit, { class: 'unit' }));
+    if (prop.examples) {
+      const list = el('datalist', undefined, { id: `${id}-options` });
+      for (const ex of prop.examples) list.append(el('option', undefined, { value: ex }));
+      input.setAttribute('list', list.id);
+      row.append(list);
+    }
+    field.append(label, row);
+    if (prop.description) field.append(el('p', prop.description, { class: 'help', id: `${id}-help` }));
+    return field;
+  }));
+}
+
+function openDialog(rule) {
+  const form = $('#rule-form');
+  form.reset();
+  $('#form-error').textContent = '';
+  state.editing = rule ? rule.rule_id : null;
+  const template = rule ? rule.template : Object.keys(state.templates)[0];
+  renderChoices(template);
+  // A rule's template can't change after creation; show only its own choice when editing.
+  for (const c of $('#choices').children) c.hidden = Boolean(rule) && c.querySelector('input').value !== template;
+  $('#template-field legend').textContent = rule ? 'Watching for' : 'What should we watch for?';
+  $('#id-field').hidden = Boolean(rule);
+  $('#rule-id').value = rule ? rule.rule_id : '';
+  $('#remind').value = rule ? rule.remind_every_min : 15;
+  $('#form-title').textContent = rule ? `Edit ${rule.rule_id}` : 'New rule';
+  $('#save').textContent = rule ? 'Save changes' : 'Create rule';
+  setTemplate(template, rule);
+  $('#rule-dialog').showModal();
+}
+
+function readForm() {
+  const form = $('#rule-form');
+  const template = form.dataset.template;
+  const checked = (name) => [...form.querySelectorAll(`input[name=${name}]:checked`)].map((i) => i.value);
+  let scope;
+  if (state.templates[template].entity_kind === 'queue') {
+    scope = { queues: checked('queues') };
+  } else {
+    const mode = (form.querySelector('input[name=scope_mode]:checked') || {}).value || 'agents';
+    scope = mode === 'agents' ? { agents: checked('agents') } : { group: mode.slice(6) };
+  }
+  const params = {};
+  for (const input of form.querySelectorAll('#params input')) {
+    if (input.value === '') continue;
+    params[input.name.slice(6)] = input.type === 'number' ? Number(input.value) : input.value.trim();
+  }
+  return { rule_id: $('#rule-id').value.trim(), owner_id: owner(), template, scope, params,
+           remind_every_min: Number($('#remind').value) };
+}
+
+// Catches what the browser can before the API does; the API stays the authority.
+function localProblem(rule) {
+  const s = rule.scope;
+  if ((s.queues && !s.queues.length) || (s.agents && !s.agents.length)) return 'Who to watch: pick at least one.';
+  for (const input of $('#rule-form').querySelectorAll('input')) {
+    if (input.closest('[hidden]') || input.checkValidity()) continue;
+    const name = input.closest('.field')?.querySelector('label')?.firstChild?.textContent || input.name;
+    return `${name}: ${input.validationMessage}`;
+  }
+  return null;
+}
+
+$('#rule-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const rule = readForm();
+  const problem = localProblem(rule);
+  if (problem) { $('#form-error').textContent = problem; return; }
+  try {
+    if (state.editing) {
+      const { scope, params, remind_every_min } = rule;
+      await api('PATCH', `/rules/${encodeURIComponent(state.editing)}`, { scope, params, remind_every_min });
+      say(`Saved changes to ${state.editing}.`);
+    } else {
+      await api('POST', '/rules', rule);
+      say(`Created ${rule.rule_id}.`);
+    }
+  } catch (err) {
+    $('#form-error').textContent = err.message;
+    return;
+  }
+  $('#rule-dialog').close();
+  await refresh();
+});
+
+for (const b of document.querySelectorAll('[data-close]')) b.addEventListener('click', () => $('#rule-dialog').close());
+$('#new-rule').addEventListener('click', () => openDialog(null));
+$('#refresh').addEventListener('click', refresh);
+$('#owner').addEventListener('change', () => { say(''); state.seen = null; refresh(); });
+
+// ---------- replay controls ----------
+// The browser drives the replay: each step is one request that processes events and commits them.
+// Pausing just stops asking, so nothing runs on the server between steps.
+const EVENT_KINDS = { queue_snapshot: 'Queue snapshot', agent_state_change: 'Agent state', adherence_check: 'Adherence check',
+                      unparseable: 'Unreadable line' };
+const replay = { playing: false, timer: null, busy: false, done: false };
+
+function renderReplay(status) {
+  replay.done = status.done;
+  const pct = status.total ? Math.round((status.position / status.total) * 100) : 0;
+  $('#progress span').style.width = `${pct}%`;
+  const bar = $('#progress');
+  bar.setAttribute('aria-valuenow', String(status.position));
+  bar.setAttribute('aria-valuemax', String(status.total));
+  $('#progress-text').textContent = `${status.position} of ${status.total} events`;
+  const time = $('#stream-time');
+  time.textContent = status.stream_time ? clock(status.stream_time) : 'Not started';
+  if (status.stream_time) time.setAttribute('datetime', status.stream_time);
+  const label = $('#replay-state');
+  label.textContent = status.done ? 'Finished' : replay.playing ? 'Playing' : 'Paused';
+  label.className = replay.playing && !status.done ? 'state playing' : 'state';
+  for (const id of ['#play', '#step', '#to-end']) $(id).disabled = status.done;
+  $('#play').textContent = replay.playing ? 'Pause' : status.position ? 'Resume' : 'Play';
+  $('#recent-events').replaceChildren(...status.recent.slice(0, 4).map((e) => {
+    const li = el('li');
+    li.append(el('time', e.ts ? e.ts.slice(11, 19) : '', e.ts ? { datetime: e.ts } : {}),
+              el('span', EVENT_KINDS[e.type] || e.type, { class: 'kind' }), el('span', e.text));
+    return li;
+  }));
+}
+
+async function step(count) {
+  if (replay.busy) return null;
+  replay.busy = true;
+  try {
+    const body = await api('POST', '/replay/step', { count });
+    renderReplay(body);
+    await refresh();
+    return body;
+  } catch (err) {
+    setPlaying(false);
+    $('#page-error').textContent = `Replay stopped: ${err.message}`;
+    return null;
+  } finally {
+    replay.busy = false;
+  }
+}
+
+function setPlaying(on) {
+  replay.playing = on && !replay.done;
+  clearTimeout(replay.timer);
+  $('#play').textContent = replay.playing ? 'Pause' : 'Resume';
+  $('#play').setAttribute('aria-pressed', String(replay.playing));
+  const label = $('#replay-state');
+  label.textContent = replay.done ? 'Finished' : replay.playing ? 'Playing' : 'Paused';
+  label.className = replay.playing ? 'state playing' : 'state';
+  if (replay.playing) tick();
+}
+
+async function tick() {
+  if (!replay.playing) return;
+  const body = await step(1);
+  if (!body || body.done) { setPlaying(false); return; }
+  if (replay.playing) replay.timer = setTimeout(tick, Number($('#speed').value));
+}
+
+$('#play').addEventListener('click', () => setPlaying(!replay.playing));
+$('#step').addEventListener('click', () => { setPlaying(false); step(1); });
+$('#to-end').addEventListener('click', async () => {
+  setPlaying(false);
+  while (replay.busy) await new Promise((resolve) => setTimeout(resolve, 50));  // let an in-flight step land
+  let body;
+  do { body = await step(1000); } while (body && !body.done);
+});
+
+async function initReplay() {
+  const status = await api('GET', '/replay');
+  if (!status.enabled) return;
+  $('#replay').hidden = false;
+  $('#alarms-note').textContent = 'Play the replay to watch alarms open and close. Pause it any time to change a rule.';
+  renderReplay(status);
+}
+
+async function init() {
+  try {
+    const [org, templates] = await Promise.all([api('GET', '/org'), api('GET', '/templates')]);
+    state.org = org;
+    for (const t of templates) state.templates[t.name] = t;
+    for (const lead of new Set(Object.values(org.groups).map((g) => g.lead_id))) {
+      $('#owner').append(el('option', lead, { value: lead }));
+    }
+  } catch (err) {
+    $('#page-error').textContent = `Couldn't reach the server: ${err.message}. Start it with "python -m notifications serve", then reload.`;
+    return;
+  }
+  await initReplay().catch(() => {});
+  await refresh();
+}
+init();
+</script>
+</body>
+</html>

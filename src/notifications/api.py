@@ -1,20 +1,31 @@
-"""HTTP API (spec §15): rule management, alarms, notifications and a minimal HTML page."""
+"""HTTP API: rule management, alarms, notifications, and a static page for configuring
+rules and viewing open alarms (a thin client over these endpoints)."""
 import dataclasses
-import html
 import threading
+from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.encoders import jsonable_encoder
-from fastapi.responses import HTMLResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from notifications.alarms import Alarm, Notification
 from notifications.engine import Engine
-from notifications.outbox import Notifier, drain, reason_suffix
-from notifications.rules import OrgConfig, Rule, RuleValidationError, Scope, parse_rule
+from notifications.outbox import Notifier, drain
+from notifications.replay import ReplaySession, seed_rules
+from notifications.rules import OrgConfig, Rule, RuleValidationError, Scope, params_model, parse_rule
 from notifications.store import SqliteStateStore
+from notifications.templates import REGISTRY
+
+INDEX_HTML = Path(__file__).parent / "static" / "index.html"
+
+
+class ReplayStep(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    count: int = Field(1, ge=1, le=1000)
 
 
 class RulePatch(BaseModel):
@@ -26,10 +37,16 @@ class RulePatch(BaseModel):
     enabled: bool | None = None
 
 
-def _alarm_json(a: Alarm) -> dict[str, Any]:
+def _alarm_json(a: Alarm, rule: Rule | None) -> dict[str, Any]:
+    """Alarm fields plus `title` and `detail` in the template's words (empty if the rule is gone)."""
     d = {f.name: getattr(a, f.name) for f in dataclasses.fields(a) if f.name != "key"}
     d["customer_id"] = a.key.customer_id
     d["entity_id"] = a.key.entity_id
+    d["title"] = d["detail"] = ""
+    if rule is not None:
+        template, params = REGISTRY[rule.template], params_model(rule)
+        d["title"] = template.describe(params, a.key.entity_id)
+        d["detail"] = template.summarize(params, a.last_observed)
     return jsonable_encoder(d)
 
 
@@ -37,32 +54,24 @@ def _notification_json(n: Notification) -> dict[str, Any]:
     return jsonable_encoder(dataclasses.asdict(n))
 
 
-def _row(n: Notification) -> str:
-    cells = [n.condition_at.strftime("%H:%M:%S"), n.kind, n.owner_id, n.title, n.detail + reason_suffix(n)]
-    return "<tr>" + "".join(f"<td>{html.escape(c)}</td>" for c in cells) + "</tr>"
+def _rule_json(rule: Rule) -> dict[str, Any]:
+    """The stored rule plus `summary`: its settings as one plain-English sentence."""
+    d = rule.model_dump(mode="json")
+    d["summary"] = REGISTRY[rule.template].explain(params_model(rule))
+    return d
 
 
-_PAGE = """<!doctype html>
-<html><head><meta charset="utf-8"><title>Notifications</title>
-<style>
-body {{ font-family: sans-serif; margin: 1.5em; }}
-table {{ border-collapse: collapse; }}
-th, td {{ border: 1px solid #ccc; padding: 4px 8px; text-align: left; }}
-th {{ background: #f0f0f0; }}
-</style></head><body>
-<h1>Notifications</h1>
-<table>
-<tr><th>Time</th><th>Kind</th><th>Owner</th><th>Title</th><th>Detail</th></tr>
-{rows}
-</table>
-</body></html>
-"""
-
-
-def create_app(store: SqliteStateStore, org: OrgConfig, notifier: Notifier) -> FastAPI:
+def create_app(store: SqliteStateStore, org: OrgConfig, notifier: Notifier,
+               events_path: str | None = None, rules_path: str | None = None) -> FastAPI:
+    """With `events_path`, the page can step through that file (POST /replay/step) using the same
+    engine as the rules API, so rule changes made mid-replay apply at the current stream time."""
     app = FastAPI(title="Intraday notifications")
     engine = Engine(store, org)
     lock = threading.Lock()  # sync endpoints run in a threadpool; serialize store/engine access
+    if rules_path is not None:
+        seed_rules(engine, rules_path)
+        drain(store, notifier)
+    replay = ReplaySession(engine, notifier, events_path) if events_path is not None else None
 
     @app.exception_handler(RuleValidationError)
     def _invalid(_: Request, exc: RuleValidationError) -> JSONResponse:
@@ -89,17 +98,17 @@ def create_app(store: SqliteStateStore, org: OrgConfig, notifier: Notifier) -> F
                 raise HTTPException(status_code=409, detail=f"rule {rule.rule_id} exists")
             engine.upsert_rule(rule)
             drain(store, notifier)
-            return store.get_rule(rule.rule_id).model_dump(mode="json")
+            return _rule_json(store.get_rule(rule.rule_id))
 
     @app.get("/rules")
     def list_rules(owner_id: str | None = None) -> list[dict[str, Any]]:
         with lock:
-            return [r.model_dump(mode="json") for r in store.list_rules(owner_id=owner_id)]
+            return [_rule_json(r) for r in store.list_rules(owner_id=owner_id)]
 
     @app.get("/rules/{rule_id}")
     def get_rule(rule_id: str) -> dict[str, Any]:
         with lock:
-            return _get_rule(rule_id).model_dump(mode="json")
+            return _rule_json(_get_rule(rule_id))
 
     @app.patch("/rules/{rule_id}")
     def patch_rule(rule_id: str, patch: RulePatch) -> dict[str, Any]:
@@ -107,7 +116,7 @@ def create_app(store: SqliteStateStore, org: OrgConfig, notifier: Notifier) -> F
             merged = parse_rule({**_get_rule(rule_id).model_dump(), **patch.model_dump(exclude_unset=True)})
             engine.upsert_rule(merged)
             drain(store, notifier)
-            return store.get_rule(rule_id).model_dump(mode="json")
+            return _rule_json(store.get_rule(rule_id))
 
     @app.delete("/rules/{rule_id}", status_code=204)
     def delete_rule(rule_id: str) -> Response:
@@ -120,17 +129,45 @@ def create_app(store: SqliteStateStore, org: OrgConfig, notifier: Notifier) -> F
     @app.get("/alarms")
     def list_alarms(status: str | None = None, owner_id: str | None = None) -> list[dict[str, Any]]:
         with lock:
-            return [_alarm_json(a) for a in store.list_alarms(owner_id=owner_id, status=status)]
+            return [_alarm_json(a, store.get_rule(a.rule_id))
+                    for a in store.list_alarms(owner_id=owner_id, status=status)]
 
     @app.get("/notifications")
     def list_notifications(owner_id: str | None = None) -> list[dict[str, Any]]:
         with lock:
             return [_notification_json(n) for n in store.list_notifications(owner_id=owner_id)]
 
-    @app.get("/", response_class=HTMLResponse)
-    def index() -> str:
+    @app.get("/templates")
+    def list_templates() -> list[dict[str, Any]]:
+        """What the rule form needs: each template's entity kind and its params JSON schema."""
+        return [{"name": t.name, "label": t.label, "description": t.description, "entity_kind": t.entity_kind,
+                 "params": t.params_schema.model_json_schema()} for t in REGISTRY.values()]
+
+    @app.get("/org")
+    def get_org() -> dict[str, Any]:
+        return org.model_dump()
+
+    def _replay() -> ReplaySession:
+        if replay is None:
+            raise HTTPException(status_code=404, detail="replay is off: start serve with --events")
+        return replay
+
+    @app.get("/replay")
+    def replay_status() -> dict[str, Any]:
+        if replay is None:
+            return {"enabled": False}
         with lock:
-            rows = "\n".join(_row(n) for n in store.list_notifications())
-        return _PAGE.format(rows=rows)
+            return {"enabled": True, **replay.status()}
+
+    @app.post("/replay/step")
+    def replay_step(step: ReplayStep | None = None) -> dict[str, Any]:
+        session = _replay()
+        with lock:
+            processed = session.step((step or ReplayStep()).count)
+            return {"enabled": True, "processed": processed, **session.status()}
+
+    @app.get("/", include_in_schema=False)
+    def index() -> FileResponse:
+        return FileResponse(INDEX_HTML, media_type="text/html")
 
     return app

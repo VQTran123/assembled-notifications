@@ -30,25 +30,25 @@ class Engine:
         self.store = store
         self.org = org
         self._templates = templates
-        self._source_id = source_id
+        self.source_id = source_id
         _, self.watermark = store.get_position(source_id)
         self._emitted: list[Notification] = []
 
     # public API
     def handle_event(self, event: Event, position: int) -> list[Notification]:
-        """Spec §10 order of work, in one transaction with the stream position."""
+        """The per-event order of work (docs/DESIGN-DETAILS.md), in one transaction with the stream position."""
         with self._unit_of_work():
             if self.store.mark_processed(event.event_id):
                 self._process(event)
             else:
                 log.warning("duplicate event %s skipped", event.event_id)
-            self.store.set_position(self._source_id, position, self.watermark)
+            self.store.set_position(self.source_id, position, self.watermark)
         return self._emitted
 
     def skip(self, position: int) -> None:
         """Record the position of an unparseable line."""
         with self.store.transaction():
-            self.store.set_position(self._source_id, position, self.watermark)
+            self.store.set_position(self.source_id, position, self.watermark)
 
     def finish(self) -> list[Notification]:
         """End of input: fire everything due at or before the watermark."""
@@ -58,7 +58,7 @@ class Engine:
         return self._emitted
 
     def upsert_rule(self, rule: Rule) -> list[Notification]:
-        """Create, edit, pause or re-enable a rule, reconciling its alarms and deadlines (spec §10).
+        """Create, edit, pause or re-enable a rule, reconciling its alarms and deadlines.
         Validation errors raise before any write; any other failure writes nothing."""
         rule = validate_rule(rule, self.org)
         with self._unit_of_work():
