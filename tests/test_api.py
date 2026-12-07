@@ -198,3 +198,16 @@ def test_outdated_rule_can_be_fixed_or_deleted(client):
     assert fixed.status_code == 200 and fixed.json()["problem"] is None
     _store_outdated_rule(client)
     assert client.delete("/rules/r_old").status_code == 204
+
+
+def test_emptied_rule_list_stays_empty_after_restart(tmp_path):
+    from notifications.store import SqliteStateStore
+    db = str(tmp_path / "empty.db")
+
+    def app():
+        return TestClient(create_app(SqliteStateStore(db), load_org("seed/org.json"), FakeNotifier([]),
+                                     events_path="events.jsonl", rules_path="seed/seed_rules.json"))
+    first = app()
+    for r in first.get("/rules").json():
+        assert first.delete(f"/rules/{r['rule_id']}").status_code == 204
+    assert app().get("/rules").json() == []
