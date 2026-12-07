@@ -144,6 +144,7 @@
   .rule-top { display: flex; align-items: flex-start; gap: 1rem; }
   .rule h3 { font-size: 1rem; flex: 1; }
   .rule .sentence { margin-top: .25rem; }
+  .rule .problem { color: var(--alarm); }
   .rule .watching { color: var(--ink-soft); font-size: .9rem; margin-top: .25rem; }
   .rule-foot { display: flex; gap: 1rem; align-items: center; margin-top: .5rem; font-size: .85rem; color: var(--ink-soft); }
   .rule-foot .rule-id { margin-right: auto; }
@@ -319,9 +320,25 @@ async function api(method, path, body) {
     method, headers: body ? { 'content-type': 'application/json' } : {},
     body: body ? JSON.stringify(body) : undefined,
   });
-  const data = res.status === 204 ? null : await res.json();
-  if (!res.ok) throw new Error(errorText(data, res.statusText));
+  let data = null;
+  if (res.status !== 204) {
+    const text = await res.text();
+    try { data = JSON.parse(text); } catch { data = null; }
+  }
+  if (!res.ok) throw new Error(errorText(data, `the server returned an error (${res.status})`));
   return data;
+}
+
+// Rewrites a validation reason to use the setting names shown in the form ("Clear below", not clear_pct).
+function settingNames(reason, template) {
+  let text = reason.replace(/^params: /, '').replace(/Value error, /g, '');
+  const t = state.templates[template];
+  if (t) {
+    for (const [key, prop] of Object.entries(t.params.properties)) {
+      text = text.replace(new RegExp(`\\b${key}\\b`, 'g'), `"${prop.title || key}"`);
+    }
+  }
+  return text;
 }
 
 // Turns the API's {field, reason} into a sentence that names the setting the user sees.
@@ -329,13 +346,7 @@ function errorText(data, fallback) {
   if (!data) return fallback;
   if (!data.field) return typeof data.detail === 'string' ? data.detail : fallback;
   const names = { remind_every_min: 'Remind me every', rule_id: 'Rule ID', scope: 'Who to watch', params: 'When to alert' };
-  let reason = data.reason.replace(/^params: /, '').replace(/Value error, /g, '');
-  const t = state.templates[$('#rule-form').dataset.template];
-  if (t) {
-    for (const [key, prop] of Object.entries(t.params.properties)) {
-      reason = reason.replace(new RegExp(`\\b${key}\\b`, 'g'), `"${prop.title || key}"`);
-    }
-  }
+  const reason = settingNames(data.reason, $('#rule-form').dataset.template);
   return `${names[data.field] || data.field}: ${reason.replace(' < ', ' must be less than ').replace('must be must be', 'must be')}`;
 }
 
@@ -460,7 +471,10 @@ function renderRules(rules) {
     };
     foot.append(el('span', `${r.rule_id}, reminds every ${r.remind_every_min} min`, { class: 'rule-id' }), edit, del);
 
-    li.append(top, el('p', r.summary, { class: 'sentence' }), el('p', watchingText(r.scope), { class: 'watching' }), foot);
+    const what = r.problem
+      ? el('p', `These settings are no longer valid (${settingNames(r.problem, r.template)}), so this rule is not being checked. Edit it to fix them, or delete it.`, { class: 'sentence problem' })
+      : el('p', r.summary, { class: 'sentence' });
+    li.append(top, what, el('p', watchingText(r.scope), { class: 'watching' }), foot);
     return li;
   }));
 }

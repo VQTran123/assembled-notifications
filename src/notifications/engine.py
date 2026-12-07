@@ -8,7 +8,7 @@ from typing import Any, Iterator, Mapping
 from notifications.alarms import Alarm, Notification, alarm_id_for, notification_id_for
 from notifications.entity import EntityKey, EntityState, apply_event, is_stale, new_entity
 from notifications.events import Event
-from notifications.rules import OrgConfig, Rule, params_model, resolve_scope, validate_rule
+from notifications.rules import OrgConfig, Rule, display_params, params_model, params_problem, resolve_scope, validate_rule
 from notifications.store import SqliteStateStore
 from notifications.templates import REGISTRY, Evaluation, Template
 
@@ -166,6 +166,10 @@ class Engine:
             except Exception:  # e.g. org.json edited after the rule was stored
                 log.warning("rule %s scope no longer resolves against the org config; skipped", rule.rule_id)
                 continue
+            problem = params_problem(rule)
+            if problem:  # e.g. saved before a validation limit was tightened; edit the rule to fix it
+                log.warning("rule %s settings are no longer valid (%s); skipped", rule.rule_id, problem)
+                continue
             if event.entity_id in scope:
                 routed.append(rule)
         return routed
@@ -279,7 +283,7 @@ class Engine:
               reason: str | None = None) -> None:
         seq = self.store.count_notifications(alarm.alarm_id)
         entity_id = alarm.key.entity_id
-        template, params = self._templates[rule.template], params_model(rule)
+        template, params = self._templates[rule.template], display_params(rule)
         notification = Notification(
             notification_id=notification_id_for(alarm.alarm_id, kind, seq), alarm_id=alarm.alarm_id,
             owner_id=alarm.owner_id, rule_id=rule.rule_id, entity_id=entity_id, kind=kind,

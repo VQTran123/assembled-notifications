@@ -15,7 +15,8 @@ from notifications.alarms import Alarm, Notification
 from notifications.engine import Engine
 from notifications.outbox import Notifier, drain
 from notifications.replay import ReplaySession, seed_rules
-from notifications.rules import OrgConfig, Rule, RuleValidationError, Scope, params_model, parse_rule
+from notifications.rules import (OrgConfig, Rule, RuleValidationError, Scope, display_params, params_problem,
+                                 parse_rule)
 from notifications.store import SqliteStateStore
 from notifications.templates import REGISTRY
 
@@ -44,7 +45,7 @@ def _alarm_json(a: Alarm, rule: Rule | None) -> dict[str, Any]:
     d["entity_id"] = a.key.entity_id
     d["title"] = d["detail"] = ""
     if rule is not None:
-        template, params = REGISTRY[rule.template], params_model(rule)
+        template, params = REGISTRY[rule.template], display_params(rule)
         d["title"] = template.describe(params, a.key.entity_id)
         d["detail"] = template.summarize(params, a.last_observed)
     return jsonable_encoder(d)
@@ -55,9 +56,11 @@ def _notification_json(n: Notification) -> dict[str, Any]:
 
 
 def _rule_json(rule: Rule) -> dict[str, Any]:
-    """The stored rule plus `summary`: its settings as one plain-English sentence."""
+    """The stored rule plus `summary` (its settings as one sentence) and `problem`: why its settings are
+    no longer valid, or None. An invalid rule is listed, but the engine skips it until it is edited."""
     d = rule.model_dump(mode="json")
-    d["summary"] = REGISTRY[rule.template].explain(params_model(rule))
+    d["problem"] = params_problem(rule)
+    d["summary"] = "" if d["problem"] else REGISTRY[rule.template].explain(display_params(rule))
     return d
 
 
@@ -66,6 +69,7 @@ def create_app(store: SqliteStateStore, org: OrgConfig, notifier: Notifier,
     """With `events_path`, the page can step through that file (POST /replay/step) using the same
     engine as the rules API, so rule changes made mid-replay apply at the current stream time."""
     app = FastAPI(title="Intraday notifications")
+    app.state.store = store
     engine = Engine(store, org)
     lock = threading.Lock()  # sync endpoints run in a threadpool; serialize store/engine access
     if rules_path is not None:

@@ -127,3 +127,21 @@ def resolve_scope(rule: Rule, org: OrgConfig) -> set[str]:
 
 def params_model(rule: Rule) -> BaseModel:
     return REGISTRY[rule.template].params_schema(**rule.params)
+
+
+def params_problem(rule: Rule) -> str | None:
+    """Why a stored rule's params no longer validate (e.g. saved before a limit was tightened), or None."""
+    try:
+        params_model(rule)
+    except ValidationError as exc:
+        return _params_reason(exc)
+    return None
+
+
+def display_params(rule: Rule) -> BaseModel:
+    """Params for wording only (titles, summaries). Never validates, so a stored rule that is no longer
+    valid can still be listed, paused or deleted. Never use these to evaluate."""
+    try:
+        return params_model(rule)
+    except ValidationError:
+        return REGISTRY[rule.template].params_schema.model_construct(**rule.params)

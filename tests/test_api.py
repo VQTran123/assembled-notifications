@@ -174,3 +174,27 @@ def test_deleted_seed_rule_stays_deleted_after_restart(tmp_path):
     restarted = app()
     assert restarted.get("/rules/r_team_long_call").status_code == 404
     assert len(restarted.get("/rules").json()) == 4
+
+
+def _store_outdated_rule(client):
+    """A rule saved before a limit was tightened: clear_pct 0 is no longer allowed."""
+    from notifications.rules import Rule, Scope
+    store = client.app.state.store
+    store.put_rule(Rule(rule_id="r_old", owner_id="lead_maria", template="queue_sla",
+                        scope=Scope(queues=["billing"]), params={"threshold_pct": 10, "clear_pct": 0}))
+
+
+def test_outdated_rule_is_listed_with_its_problem_and_lists_still_work(client):
+    _store_outdated_rule(client)
+    rules = {r["rule_id"]: r for r in client.get("/rules").json()}
+    assert "clear_pct" in rules["r_old"]["problem"] and rules["r_old"]["summary"] == ""
+    assert rules["r_sla_breach"]["problem"] is None
+    assert client.get("/alarms").status_code == 200
+
+
+def test_outdated_rule_can_be_fixed_or_deleted(client):
+    _store_outdated_rule(client)
+    fixed = client.patch("/rules/r_old", json={"params": {"threshold_pct": 10, "clear_pct": 5}})
+    assert fixed.status_code == 200 and fixed.json()["problem"] is None
+    _store_outdated_rule(client)
+    assert client.delete("/rules/r_old").status_code == 204

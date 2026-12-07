@@ -311,3 +311,15 @@ def test_same_state_again_restarts_the_clock_and_resolves(engine):
     assert [k[2] for k in kinds(n)] == ["resolved"]
     again = engine.handle_event(state_change(ts("09:37:00"), "a_07", "available"), 4)
     assert kinds(again) == [("r", "a_11", "opened", ts("09:36:00"))]
+
+
+def test_rule_whose_params_no_longer_validate_is_skipped_with_a_warning(engine, caplog):
+    from notifications.rules import Rule, Scope
+    add_rule(engine, "ok", "queue_backlog", queues=["billing"], params={"max_waiting": 5})
+    engine.store.put_rule(Rule(rule_id="old", owner_id="lead_maria", template="queue_sla",
+                               scope=Scope(queues=["billing"]), params={"threshold_pct": 10, "clear_pct": 0}))
+    with caplog.at_level(logging.WARNING, logger="notifications.engine"):
+        out = engine.handle_event(snapshot(ts("09:00:00"), "billing", 9, 300, 120), 1)
+    assert [k[0] for k in kinds(out)] == ["ok"]
+    assert any("old" in r.getMessage() and "no longer valid" in r.getMessage() for r in caplog.records)
+    assert not any(r.levelno >= logging.ERROR for r in caplog.records)  # skipped, not crashed
